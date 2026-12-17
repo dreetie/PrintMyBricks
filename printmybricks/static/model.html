@@ -122,13 +122,13 @@
         <option value="0">One file per colour, arrange in slicer</option></select></label>
       <div class="hint">One file per colour: open it in Orca Slicer, Bambu Studio or Snapmaker Orca and press Arrange; the slicer adds plates as needed.</div>
       <label class="row">Shape <select id="shape">
-        <option value="mesh">Fast mesh (recommended)</option>
-        <option value="auto">Auto: smooth only curved parts</option>
+        <option value="auto" selected>Auto: smooth only curved parts (recommended)</option>
+        <option value="mesh">Fast mesh</option>
         <option value="solid">STEP solid (exact, slow)</option>
         <option value="smooth">Smooth every part (slow, big files)</option></select></label>
-      <div class="hint">Fast mesh: LDraw's own shape with fine circles, closed for printing, well under a second per part.
-        Auto: parts meant to be round (boilers, round bricks, curved slopes, helmets, pins) are smoothed,
-        straight bricks and plates stay fast meshes. STEP solid: true cylinders, but seconds to minutes per part.
+      <div class="hint">Auto: parts meant to be round (boilers, round bricks, curved slopes, helmets, pins) are smoothed,
+        straight bricks and plates stay fast meshes. Fast mesh: LDraw's own shape with fine circles, closed for printing,
+        well under a second per part. STEP solid: true cylinders, but seconds to minutes per part.
         Smooth: every part rounded.</div>
     </section>
     <section>
