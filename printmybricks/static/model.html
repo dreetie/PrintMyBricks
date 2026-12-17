@@ -56,7 +56,15 @@
   .view { position: relative; background: var(--view); }
   .canvas { position: absolute; inset: 0; }
   .viewbar { position: absolute; left: 12px; top: 10px; display: flex; gap: 8px; align-items: center; }
-  .viewbar select { width: auto; }
+  /* own list instead of a <select>: Brave's native popup over the 3D view did not open */
+  .viewbar { flex-direction: column; align-items: flex-start; gap: 4px; z-index: 2; }
+  .viewbtn { padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink);
+             font: inherit; cursor: pointer; }
+  .viewlist { display: flex; flex-direction: column; max-height: 60vh; overflow-y: auto; padding: 4px; min-width: 100%;
+              background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+  .viewlist button { display: flex; align-items: center; gap: 6px; text-align: left; padding: 5px 10px; border: 0; border-radius: 5px;
+                     background: transparent; color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; white-space: nowrap; }
+  .viewlist button:hover, .viewlist button[aria-selected="true"] { background: color-mix(in srgb, var(--muted) 22%, transparent); }
   .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); text-align: center; padding: 20px; }
   .spinner { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%;
              display: inline-block; animation: spin .8s linear infinite; vertical-align: -3px; margin-right: 6px; }
@@ -151,7 +159,8 @@
   </aside>
   <div class="view">
     <div id="canvas" class="canvas"></div>
-    <div class="viewbar" hidden id="viewbar"><select id="viewSel"></select></div>
+    <div class="viewbar" hidden id="viewbar"><button id="viewBtn" class="viewbtn" type="button" aria-haspopup="listbox" aria-expanded="false"></button>
+      <div id="viewList" class="viewlist" role="listbox" hidden></div></div>
     <div id="partTip" class="tip" hidden></div>
     <div id="busy" class="busy" hidden><div><div class="ring"></div><b id="busyTitle"></b>
       <div id="busyText" class="hint"></div><div id="busyBar" class="bar2" hidden><i></i></div></div></div>
@@ -250,7 +259,7 @@ function showParts(r) {
   $("parts").innerHTML = r.parts.map(p => `<tr><td class="n">${p.count}×</td><td><b>${esc(p.part)}</b> ${esc(p.title)}` +
     (p.source && p.source !== "LDraw" ? ` <span class="tag ${p.source.startsWith("Mecabricks") ? "bad" : "chk"}">${esc(p.source.replace(" (not in LDraw)", ""))}</span>` : "") +
     (p.mecabricks && p.mecabricks !== p.part ? ` <small title="${esc(p.note || "")}">Mecabricks ${esc(p.mecabricks)}</small>` : "") + `</td>` +
-    `<td><span class="sw" style="background:${p.rgb}"></span>${esc(p.color_name)}</td></tr>`).join("");
+    `<td><span class="sw" style="background:${esc(p.rgb)}"></span>${esc(p.color_name)}</td></tr>`).join("");
 }
 
 // ---------- settings
@@ -434,19 +443,29 @@ const viewer = (async () => {
       copiedAt = Date.now();
       tip.innerHTML = ok ? `Copied <b>${esc(num)}</b>` : `<b>${esc(num)}</b> (copy not allowed here, select it from the parts list)`;
     });
-    $("viewSel").onchange = () => {
-      const v = $("viewSel").value;
-      if (v === "model") show(data.model, null, false);
-      else { const p = data.plates[+v]; show(p.items, p.rgb, true); }
-    };
+    // which view: the whole model or one plate (a small list of buttons, works in every browser)
+    const viewBtn = $("viewBtn"), viewList = $("viewList");
+    function openList(open) { viewList.hidden = !open; viewBtn.setAttribute("aria-expanded", open); }
+    function pickView(v) {
+      openList(false);
+      for (const b of viewList.children) b.setAttribute("aria-selected", b.dataset.v === v);
+      const p = v === "model" ? null : data.plates[+v];
+      viewBtn.innerHTML = (p ? `<span class="sw" style="background:${esc(p.rgb)}"></span>` + esc(p.label) : "Whole model") + " ▾";
+      if (p) show(p.items, p.rgb, true); else show(data.model, null, false);
+    }
+    viewBtn.onclick = () => openList(viewList.hidden);
+    viewList.onclick = e => { const b = e.target.closest("button"); if (b) pickView(b.dataset.v); };
+    document.addEventListener("pointerdown", e => { if (!$("viewbar").contains(e.target)) openList(false); });
+    document.addEventListener("keydown", e => { if (e.key === "Escape") openList(false); });
     return {
       load(preview, plate) {
         for (const g of Object.values(geoms)) g.dispose();
         geoms = {}; data = preview; plateSize = plate;
-        $("viewSel").innerHTML = `<option value="model">Whole model</option>` +
-          preview.plates.map((p, i) => `<option value="${i}">${esc(p.label)}</option>`).join("");
+        viewList.innerHTML = `<button type="button" role="option" data-v="model">Whole model</button>` +
+          preview.plates.map((p, i) => `<button type="button" role="option" data-v="${i}">` +
+            `<span class="sw" style="background:${esc(p.rgb)}"></span>${esc(p.label)}</button>`).join("");
         $("viewbar").hidden = false;
-        show(data.model, null, false);
+        pickView("model");
       }
     };
   } catch (e) {
