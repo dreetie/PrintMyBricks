@@ -88,10 +88,10 @@ Drop an LDraw model (`.ldr` or `.mpd` from LeoCAD, Studio, LDCad, …) or a Meca
    and files that only place other parts (a minifig torso with arms and hands) are split into those parts.
 2. **Each different part is converted once**, however often and in however many colours the model uses it, several
    at a time.
-3. **Shape.** *Fast mesh* (recommended) is LDraw's own shape with fine circles, closed for printing, well under a
-   second per part. *Auto* smooths only parts meant to be round (boilers, wheels, round bricks, curved slopes,
-   helmets) and keeps bricks and plates fast; for vehicles and trains this looks like *Smooth* at a fraction of the time
-   and file size. *Smooth* rounds every part. *STEP solid* uses the CAD conversion and is slow.
+3. **Shape.** *Auto* (the default) smooths only parts meant to be round (boilers, wheels, round bricks, curved
+   slopes, helmets) and keeps bricks and plates fast; for vehicles and trains this looks like *Smooth* at a fraction of
+   the time and file size. *Fast mesh* is LDraw's own shape with fine circles, closed for printing, well under a
+   second per part. *Smooth* rounds every part. *STEP solid* uses the CAD conversion and is slow.
 4. **Printer.** Pick a printer (Bambu, Prusa, Creality, Snapmaker U1, …) or type the plate size, then **Make 3MF
    files**. You get one 3MF per colour with the parts studs up and centred, split over several plates when needed.
    *One file per colour, arrange in slicer* puts all parts of a colour in one file instead: open it in Orca Slicer,
