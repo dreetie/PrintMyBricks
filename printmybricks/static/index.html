@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrintMyBricks - single parts</title>
+<style>
+  :root {
+    --bg: #f4f4f1; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e2e2dc;
+    --accent: #c4281c; --accent-ink: #ffffff; --ok: #237a3b; --warn: #a15c00; --err: #b3261e;
+    --view: #eceae4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --panel: #201f1d; --ink: #ecebe6; --muted: #a3a29b; --line: #34332f;
+            --accent: #e0483a; --view: #2a2926; --ok: #5cc27a; --warn: #e3a64a; --err: #f07167; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { display: flex; flex-direction: column; height: 100vh; margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 18px 24px; border-bottom: 1px solid var(--line); display: flex; align-items: baseline; gap: 12px; }
+  header h1 { font-size: 18px; margin: 0; }
+  header span { color: var(--muted); font-size: 13px; }
+  main { display: grid; grid-template-columns: 340px 1fr; gap: 0; flex: 1; min-height: 0; }
+  aside { overflow-y: auto; padding: 20px 24px; border-right: 1px solid var(--line); background: var(--panel); }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+  section + section { margin-top: 26px; }
+  input[type=text] { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px;
+                     background: var(--bg); color: var(--ink); font: inherit; }
+  .results { margin-top: 6px; max-height: 260px; overflow: auto; border-radius: 8px; }
+  .results button { display: block; width: 100%; text-align: left; border: 0; background: none; color: var(--ink);
+                    padding: 7px 8px; border-radius: 6px; cursor: pointer; font: inherit; }
+  .results button:hover { background: var(--bg); }
+  .results b { font-variant-numeric: tabular-nums; margin-right: 6px; }
+  .hint { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
+  .drop { display: block; border: 1.5px dashed var(--line); border-radius: 10px; padding: 18px; text-align: center; color: var(--muted);
+          cursor: pointer; }
+  .drop.over { border-color: var(--accent); color: var(--ink); }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 8px; border: 0;
+         background: var(--accent); color: var(--accent-ink); font: inherit; font-weight: 600; cursor: pointer;
+         text-decoration: none; }
+  .buttons { display: flex; gap: 10px; flex-wrap: wrap; }
+  .btn.secondary { background: transparent; color: var(--ink); border: 1px solid var(--line); font-weight: 500; }
+  .btn:disabled, .btn[aria-disabled=true] { opacity: .4; pointer-events: none; }
+  .status { margin-top: 10px; font-size: 14px; min-height: 20px; }
+  .status.err { color: var(--err); } .status.ok { color: var(--ok); } .status.warn { color: var(--warn); }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 10px 0 0; font-size: 14px; }
+  dt { color: var(--muted); } dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .view { position: relative; background: var(--view); display: grid; grid-template-columns: 1fr 1fr; }
+  .view.three { grid-template-columns: 1fr 1fr 1fr; }
+  .pane { position: relative; min-height: 300px; }
+  .pane + .pane { border-left: 1px solid var(--line); }
+  .canvas { position: absolute; inset: 0; }
+  .label { position: absolute; left: 16px; top: 12px; font-size: 14px; color: var(--ink); pointer-events: none; }
+  .label span { color: var(--muted); }
+  .toggle { position: absolute; right: 12px; top: 8px; display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; font-size: 13px; }
+  .toggle button { border: 0; background: transparent; color: var(--muted); font: inherit; padding: 5px 10px; cursor: pointer; }
+  .toggle button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); }
+  .toggle[hidden] { display: none; }
+  .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); text-align: center; padding: 20px; }
+  .legend { position: absolute; left: 16px; bottom: 14px; font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 14px; pointer-events: none; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .spinner { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%;
+             display: inline-block; animation: spin .8s linear infinite; vertical-align: -3px; margin-right: 6px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (max-width: 760px) {
+    body { height: auto; }
+    main { grid-template-columns: 1fr; }
+    aside { border-right: 0; border-bottom: 1px solid var(--line); }
+    .view, .view.three { grid-template-columns: 1fr; }
+    .pane { min-height: 320px; }
+    .pane + .pane { border-left: 0; border-top: 1px solid var(--line); }
+  }
+  .tabs { display: flex; gap: 2px; padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .tabs a { padding: 10px 16px; margin-bottom: -1px; color: var(--muted); text-decoration: none; font: 600 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+            border-bottom: 2px solid transparent; }
+  .tabs a:hover { color: var(--ink); }
+  .tabs a[aria-current=page] { color: var(--ink); border-bottom-color: var(--accent); }
+  .busy { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px;
+          background: color-mix(in srgb, var(--view) 70%, transparent); backdrop-filter: blur(2px); }
+  .busy > div { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px 28px;
+                text-align: center; min-width: 260px; max-width: 420px; box-shadow: 0 6px 24px rgba(0,0,0,.12); }
+  .busy .ring { width: 36px; height: 36px; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%;
+                margin: 0 auto 12px; animation: spin .8s linear infinite; }
+  .busy b { display: block; font-size: 15px; }
+  .busy .bar2 { height: 6px; border-radius: 3px; background: var(--line); margin-top: 12px; overflow: hidden; }
+  .busy .bar2 i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s; }
+  /* slim scrollbars that follow the light/dark theme */
+  :root { color-scheme: light dark; }
+  * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+</style>
+</head>
+<body>
+<nav class="tabs" aria-label="Sections"><a href="/" aria-current="page">Single parts</a><a href="/model">Models</a><a href="/report">Report problems</a><span style="order:99;margin-left:auto;align-self:center;padding:6px 0;font:12px/1.3 system-ui,sans-serif;color:var(--muted)" title="This is an independent project for personal use, not for selling copies of parts.">Unofficial tool for LEGO&reg;-compatible parts. LEGO&reg; is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this project.</span></nav>
+<header><h1>PrintMyBricks</h1><span>Pick a part, check the preview, save the smooth STL for printing (or a STEP for CAD).</span></header>
+<main>
+  <aside>
+    <section>
+      <h2>1. Choose a part</h2>
+      <input id="q" type="text" placeholder="Part number or name, e.g. 3001 or brick 2 x 4" autocomplete="off">
+      <div id="results" class="results"></div>
+      <div id="indexHint" class="hint"></div>
+    </section>
+    <section>
+      <h2>Or open a file</h2>
+      <label id="drop" class="drop">
+        Drop an LDraw .dat file here, or click to browse
+        <input id="file" type="file" accept=".dat,.ldr" hidden>
+      </label>
+    </section>
+    <section>
+      <label class="check" title="Most LEGO parts are mirror symmetric, but LDraw often builds the two sides slightly differently. With this on, the smooth STL/OBJ and the smooth STEP are made from one half and mirrored, so both sides are exactly alike. Parts that aren't symmetric are left as they are.">
+        <input id="mirror" type="checkbox" checked> Mirror symmetric parts (smooth STL, OBJ and STEP)</label>
+      <label class="check" title="The CAD solid with true cylinders and cones. The CAD kernel is the slow part (seconds to minutes), so by default only the meshes are made; you can still make the STEP afterwards with one click.">
+        <input id="optStep" type="checkbox"> Also make the STEP file (CAD, slower)</label>
+      <label class="check" title="The smooth part as a CAD solid with NURBS surfaces. Takes a minute or two.">
+        <input id="optCurved" type="checkbox"> Also make the smooth STEP (curved, slow)</label>
+    </section>
+    <section>
+      <h2>2. Result</h2>
+      <div id="status" class="status hint">Nothing converted yet.</div>
+      <dl id="info" hidden></dl>
+      <p id="reportLink" class="hint" hidden><a href="/report">Something wrong with it? Mark it on the model for a report →</a></p>
+      <p class="hint">Every download is a zip: the file plus its <code>.credits.txt</code> (authors of the LDraw parts it was made from, CC BY 4.0). Keep them together when you share the part.</p>
+      <p class="buttons"><a id="saveSmoothStl" class="btn" aria-disabled="true" href="#" title="Rounded for 3D printing: subdivided, with LDraw's hard edges kept sharp">Save smooth STL</a>
+         <a id="saveSmoothObj" class="btn secondary" aria-disabled="true" href="#" title="The same smooth mesh as quads, for Blender or other mesh tools">Save smooth OBJ</a>
+         <a id="saveObj" class="btn secondary" aria-disabled="true" href="#" title="Quad mesh of the original LDraw part, for Blender (the PrintMyBricks add-on also sets its creases)">Save OBJ (quads)</a></p>
+      <p class="buttons"><button id="makeStep" class="btn secondary" type="button" hidden title="The CAD solid with true cylinders and cones. Seconds to minutes.">Make STEP file</button>
+         <a id="save" class="btn secondary" aria-disabled="true" href="#" hidden>Save STEP file</a>
+         <a id="saveStl" class="btn secondary" aria-disabled="true" href="#" hidden title="The STEP solid as triangles">Save STL (from STEP)</a></p>
+      <p class="buttons"><button id="makeCurved" class="btn secondary" type="button" disabled title="The smooth part as a CAD solid made of flat faces and NURBS surfaces instead of triangles. Experimental; takes up to a minute or two.">Make smooth STEP (curved)</button>
+         <a id="saveCurved" class="btn secondary" aria-disabled="true" href="#" hidden>Save smooth STEP</a></p>
+      <div id="curvedInfo" class="hint" hidden></div>
+      <p class="buttons"><a id="saveUsd" class="btn secondary" aria-disabled="true" href="#" title="Quad mesh with LDraw's hard edges creased and subdivision set; Blender: File > Import > Universal Scene Description">Save USD (Blender)</a>
+         <a id="saveCredits" class="btn secondary" aria-disabled="true" href="#" title="Authors and licence of every LDraw file this part was made from. The library is CC BY 4.0: keep this file with the part when you share it.">Save credits</a></p>
+      <p class="hint">Working in Blender? <b>Save USD</b> and use <i>File &gt; Import &gt; Universal Scene Description</i>: the quad mesh arrives with LDraw's hard edges creased, ready for subdivision. The <a href="/printmybricks_import.py" download>Blender add-on</a> does the same from the quad OBJ.</p>
+    </section>
+    <section>
+      <h2>LDraw library</h2>
+      <div id="libInfo" class="hint">Checking…</div>
+      <p><button id="libUpdate" class="btn secondary" type="button">Update library</button></p>
+      <div id="libHint" class="hint"></div>
+    </section>
+  </aside>
+  <div class="view">
+    <div class="pane">
+      <div id="canvasL" class="canvas"></div>
+      <div class="label"><b>LDraw original</b> <span id="labelL"></span></div>
+      <div class="legend"><span><i style="background:#d9b35b"></i>LDraw triangles and quads</span></div>
+    </div>
+    <div class="pane">
+      <div id="canvasR" class="canvas"></div>
+      <div class="label"><b>Smooth (for printing)</b> <span id="labelR"></span></div>
+    </div>
+    <div class="pane" id="paneC" hidden>
+      <div id="canvasC" class="canvas"></div>
+      <div class="label"><b id="titleC">STEP</b> <span id="labelC"></span></div>
+      <div id="toggleC" class="toggle" hidden><button id="showStep" type="button" aria-pressed="true">STEP</button><button id="showCurved" type="button" aria-pressed="false">Curved</button></div>
+      <div class="legend"><span><i style="background:#c9c6bd"></i>flat faces</span><span><i style="background:#3b7dd8"></i>true curved faces</span></div>
+    </div>
+    <div id="busy" class="busy" hidden><div><div class="ring"></div><b id="busyTitle"></b>
+      <div id="busyText" class="hint"></div><div id="busyBar" class="bar2" hidden><i></i></div></div></div>
+    <div id="empty" class="empty">The original part and its smooth version appear here, side by side (and the STEP when you make it). Drag to rotate them together.</div>
+  </div>
+</main>
+
+<script>
+  // keep settings saved under the project's old name (one-time copy, old keys are left alone)
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i);
+    if (k.startsWith("ldraw2step.")) { const n = "printmybricks." + k.slice(11);
+      if (localStorage.getItem(n) === null) localStorage.setItem(n, localStorage.getItem(k)); } } } catch (e) {}
+</script>
+<script>
+  // three.js is served by the container when available, else from a CDN
+  const local = { "three": "/vendor/three.module.js", "orbit": "/vendor/OrbitControls.js" };
+  const cdn = { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "orbit": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js" };
+  const useLocal = (() => { const x = new XMLHttpRequest(); x.open("HEAD", local.three, false);
+                            try { x.send(); return x.status === 200; } catch (e) { return false; } })();
+  const m = useLocal ? local : cdn;
+  const s = document.createElement("script"); s.type = "importmap";
+  s.textContent = JSON.stringify({ imports: { "three": m.three, "three-orbit": m.orbit } });
+  document.currentScript.after(s);
+</script>
+<script type="module">
+const $ = id => document.getElementById(id);
+const statusEl = $("status"), infoEl = $("info"), saveEl = $("save"), saveStlEl = $("saveStl"), saveObjEl = $("saveObj");
+const saveSmoothStlEl = $("saveSmoothStl"), saveSmoothObjEl = $("saveSmoothObj"), saveUsdEl = $("saveUsd"), saveCreditsEl = $("saveCredits");
+
+
+function setStatus(html, cls) { statusEl.className = "status " + (cls || ""); statusEl.innerHTML = html; }
+
+// ---------- search
+let searchTimer;
+$("q").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(search, 200); });
+$("q").addEventListener("keydown", e => { if (e.key === "Enter") convertPart($("q").value); });
+async function search() {
+  const q = $("q").value.trim();
+  const r = await fetch("/api/search?q=" + encodeURIComponent(q)).then(r => r.json());
+  $("indexHint").textContent = r.ready ? (r.count ? `${r.count.toLocaleString()} parts in library. Press Enter to convert a number directly.` : "No local library: type a part number and press Enter.") : "Library index is still loading…";
+  $("results").innerHTML = "";
+  for (const it of r.results) {
+    const b = document.createElement("button");
+    b.innerHTML = `<b></b><span></span>`;
+    b.querySelector("b").textContent = it.file.replace(/\.dat$/i, "");
+    b.querySelector("span").textContent = it.title;
+    b.onclick = () => convertPart(it.file);
+    $("results").appendChild(b);
+  }
+}
+search();
+
+// ---------- file upload
+const drop = $("drop");
+$("file").addEventListener("change", e => e.target.files[0] && convertFile(e.target.files[0]));
+drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); e.dataTransfer.files[0] && convertFile(e.dataTransfer.files[0]); });
+
+async function convertFile(file) { convert({ filename: file.name, content: await file.text() }, file.name); }
+function convertPart(p) { p = p.trim(); if (p) convert({ part: p }, p); }
+
+// ---------- loading overlay on the 3D view
+let busyTimer = null, busyStart = 0, busyNote = "";
+function busyShow(title, note, frac) {
+  if (!busyTimer) { busyStart = Date.now(); busyTimer = setInterval(busyTick, 1000); }
+  $("busy").hidden = false; $("busyTitle").textContent = title; busyNote = note || "";
+  $("busyBar").hidden = frac == null;
+  if (frac != null) $("busyBar").firstElementChild.style.width = Math.round(frac * 100) + "%";
+  busyTick();
+}
+function busyTick() { const s = Math.round((Date.now() - busyStart) / 1000); $("busyText").textContent = busyNote + (s >= 2 ? ` · ${s} s` : ""); }
+function busyHide() { clearInterval(busyTimer); busyTimer = null; $("busy").hidden = true; }
+// ---------- convert
+let busy = false;
+async function convert(payload, label) {
+  if (busy) return;
+  busy = true;
+  $("makeStep").hidden = true;
+  saveEl.setAttribute("aria-disabled", "true"); saveStlEl.setAttribute("aria-disabled", "true"); saveObjEl.setAttribute("aria-disabled", "true");
+  saveSmoothStlEl.setAttribute("aria-disabled", "true"); saveSmoothObjEl.setAttribute("aria-disabled", "true"); saveUsdEl.setAttribute("aria-disabled", "true"); saveCreditsEl.setAttribute("aria-disabled", "true");
+  infoEl.hidden = true; $("reportLink").hidden = true;
+  setStatus(`<span class="spinner"></span>Converting ${escapeHtml(label)}… (large parts can take a minute)`);
+  busyShow(`Converting ${label.replace(/\.(dat|ldr)$/i, "")}…`, ($("optStep").checked ? "STEP file and smooth STL" : "Smooth STL, OBJ and USD (no STEP)") + ". Large parts can take a minute");
+  try {
+    const res = await fetch("/api/convert", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, mirror: $("mirror").checked, step: $("optStep").checked }) });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || res.statusText);
+    showResult(r);
+    $("reportLink").hidden = !payload.part;
+    if (payload.part) $("reportLink").firstElementChild.href = "/report?add=" + encodeURIComponent(payload.part);
+    remember({ part: label, options: { mirror: $("mirror").checked, step: $("optStep").checked, uploaded: !payload.part }, info: r.info });
+    if ($("optCurved").checked) setTimeout(() => $("makeCurved").click(), 0);
+  } catch (e) {
+    const lost = e instanceof TypeError;   // network error: the server stopped or is unreachable
+    remember({ part: label, options: { mirror: $("mirror").checked, uploaded: !payload.part }, error: e.message });
+    setStatus(lost ? "Lost the connection to the converter. Check the Podman terminal: is it still running? Restart it and try again." : escapeHtml(e.message), "err");
+  } finally { busy = false; busyHide(); }
+}
+
+// The Review tab builds a troubleshooting report from the last conversion (kept in this browser only).
+function remember(entry) {
+  try { localStorage.setItem("printmybricks.lastPart", JSON.stringify({ when: new Date().toISOString(), ...entry })); } catch (e) {}
+}
+// Every part file downloads as a zip with the LDraw credits in it (same name as the server gives).
+function zipName(base, suffix) { return base + suffix.replace(/\.(\w+)$/, "-$1") + ".zip"; }
+function showResult(r) {
+  lastResult = r;
+  const base = r.filename.replace(/\.(dat|ldr)$/i, "");
+  saveObjEl.href = r.download_obj;
+  saveObjEl.setAttribute("download", zipName(base, ".obj"));
+  saveObjEl.setAttribute("aria-disabled", "false");
+  for (const [el, url, ext] of [[saveSmoothStlEl, r.download_smooth_stl, "-smooth.stl"], [saveSmoothObjEl, r.download_smooth_obj, "-smooth.obj"], [saveUsdEl, r.download_usd, ".usda"], [saveCreditsEl, r.download_credits, ".credits.txt"]]) {
+    el.href = url; el.setAttribute("download", ext.endsWith(".txt") ? base + ext : zipName(base, ext)); el.setAttribute("aria-disabled", url ? "false" : "true");
+  }
+  $("makeCurved").disabled = false;
+  $("makeCurved").hidden = false;
+  $("saveCurved").hidden = true;
+  $("curvedInfo").hidden = true;
+  $("labelL").textContent = r.info.ldraw_triangles ? `· ${r.info.ldraw_triangles.toLocaleString()} triangles` : "";
+  showStepPart(r);
+  cadMode = null;
+  showViews();
+}
+// Everything that depends on the STEP solid, which is only made when asked for.
+function showStepPart(r) {
+  const i = r.info, hasStep = !!r.mesh, base = r.filename.replace(/\.(dat|ldr)$/i, "");
+  const good = i.valid && i.solids === 1 && !i.open_shells;
+  const msgs = [...(i.notes || [])];
+  if (i.missing && i.missing.length) msgs.push("Missing sub-files: " + i.missing.join(", "));
+  if (!hasStep) setStatus(msgs.length ? "Smooth STL ready, with notes below." : "Smooth STL ready. Make the STEP file below if you need it for CAD.", msgs.length ? "warn" : "ok");
+  else setStatus(good ? (msgs.length ? "Converted, with notes below." : "Converted to one clean solid.") : "Converted, but the STEP is not a single valid solid. Check it in CAD.", good && !msgs.length ? "ok" : "warn");
+  const rows = [["Part", i.title ? `${i.part} · ${i.title}` : i.part]];
+  if (hasStep) rows.push(["STEP", `${i.faces} faces, ${i.solids} solid${i.solids === 1 ? "" : "s"}, ${i.valid ? "valid" : "not valid"}`], ["Volume", i.volume_mm3 + " mm³"]);
+  rows.push(["Time", i.seconds + " s"]);
+  if (i.obj) rows.push(["OBJ mesh", `${i.obj.quads.toLocaleString()} quads, ${(i.obj.creases || 0).toLocaleString()} sharp edges`]);
+  if (i.smooth) rows.push(["Smooth mesh", `${i.smooth.triangles.toLocaleString()} triangles (${i.smooth.levels} subdivision levels)` + (i.smooth.mirrored ? ", mirrored" : "")]);
+  for (const m of msgs) rows.push(["Note", m]);
+  infoEl.innerHTML = "";
+  for (const [k, v] of rows) { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v; infoEl.append(dt, dd); }
+  infoEl.hidden = false;
+  $("makeStep").hidden = hasStep; $("makeStep").disabled = false;
+  saveEl.hidden = saveStlEl.hidden = !hasStep;
+  if (hasStep) {
+    saveEl.href = r.download; saveEl.setAttribute("download", zipName(base, ".step")); saveEl.setAttribute("aria-disabled", "false");
+    saveStlEl.href = r.download_stl; saveStlEl.setAttribute("download", zipName(base, ".stl")); saveStlEl.setAttribute("aria-disabled", "false");
+  }
+}
+async function makeStep() {
+  const r = lastResult;
+  if (!r || r.mesh) return;
+  $("makeStep").disabled = true;
+  setStatus(`<span class="spinner"></span>Making the STEP file… (large parts can take a minute)`);
+  busyShow("Making the STEP file…", "True cylinders and cones, joined into one solid. Large parts can take a minute");
+  try {
+    const res = await fetch("/api/step", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: r.id }) });
+    const j = await res.json();
+    if (!res.ok || j.error) throw new Error(j.error || res.statusText);
+    if (lastResult !== r) return;
+    r.info = { ...r.info, ...j.info, seconds: r.info.seconds, notes: [...new Set([...(r.info.notes || []), ...(j.info.notes || [])])], step: true };
+    r.mesh = j.mesh; r.download = j.download; r.download_stl = j.download_stl;
+    showStepPart(r); showViews("step");
+    remember({ part: r.filename, options: { mirror: $("mirror").checked, step: true }, info: r.info });
+  } catch (e) {
+    setStatus(escapeHtml(e.message), "err"); $("makeStep").disabled = false;
+  } finally { busyHide(); }
+}
+$("makeStep").onclick = makeStep;
+// options: remembered in this browser
+for (const id of ["optStep", "optCurved"]) {
+  $(id).checked = localStorage.getItem("printmybricks." + id) === "1";
+  $(id).onchange = () => localStorage.setItem("printmybricks." + id, $(id).checked ? "1" : "0");
+}
+let lastResult = null, cadMode = null;   // which CAD preview the third pane shows: "step" or "curved"
+// LDraw original | Smooth (for printing) | STEP or curved STEP, the last one only once it's made
+function showViews(mode) {
+  const r = lastResult;
+  if (!r) return;
+  const have = { step: !!r.mesh, curved: !!r.curvedMesh };
+  if (mode) cadMode = mode;
+  if (!have[cadMode]) cadMode = have.curved ? "curved" : have.step ? "step" : null;
+  const cad = cadMode === "step" ? r.mesh : cadMode === "curved" ? r.curvedMesh : null;
+  $("paneC").hidden = !cad;
+  document.querySelector(".view").classList.toggle("three", !!cad);
+  $("toggleC").hidden = !(have.step && have.curved);
+  $("showStep").setAttribute("aria-pressed", cadMode === "step");
+  $("showCurved").setAttribute("aria-pressed", cadMode === "curved");
+  $("titleC").textContent = cadMode === "curved" ? "Smooth STEP (curved)" : "STEP";
+  $("labelC").textContent = cadMode === "curved" ? (r.curvedInfo ? `· ${r.curvedInfo.faces.toLocaleString()} faces` : "")
+                                                : (r.info.faces ? `· ${r.info.faces.toLocaleString()} faces` : "");
+  $("labelR").textContent = r.info.smooth ? `· ${r.info.smooth.triangles.toLocaleString()} triangles` : "";
+  viewer.then(v => v && v.show(r.id, r.original, r.smooth, cad));
+}
+$("makeCurved").onclick = async () => {
+  const r = lastResult;
+  if (!r) return;
+  const btn = $("makeCurved"), out = $("curvedInfo");
+  btn.disabled = true;
+  out.hidden = false;
+  out.textContent = "Fitting curved surfaces to the smooth part… (this can take a minute or two)";
+  busyShow("Making the smooth STEP…", "Fitting curved surfaces, this can take a minute or two");
+  try {
+    const res = await fetch("/api/curved", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: r.id, mirror: $("mirror").checked})});
+    const j = await res.json();
+    if (!res.ok || j.error) throw new Error(j.error || res.statusText);
+    if (lastResult !== r) return;
+    const i = j.info;
+    out.textContent = `${i.valid && i.solids === 1 ? "One valid solid" : "Not a single valid solid, check it in CAD"}: ` +
+      `${i.nurbs_surfaces} NURBS surfaces, ` + (i.cylinders ? `${i.cylinders} cylinders, ` : "") + `${i.planes} flat faces` + (i.mirrored ? " (one half, mirrored)" : "") + (i.facets ? `, ${i.facets} small facets where a surface didn't fit` : "") +
+      `, within ${Math.max(i.max_fit_error_mm, 0.02)} mm of the smooth mesh · ${i.size_kb.toLocaleString()} KB · ${i.seconds} s`;
+    const a = $("saveCurved");
+    a.href = j.download;
+    a.setAttribute("download", zipName(r.filename.replace(/\.(dat|ldr)$/i, ""), "-curved.step"));
+    a.setAttribute("aria-disabled", "false");
+    a.hidden = false;
+    btn.hidden = true;
+    r.curvedMesh = j.mesh; r.curvedInfo = i;
+    showViews("curved");
+  } catch (e) {
+    out.textContent = "Curved STEP failed: " + e.message;
+    btn.disabled = false;
+  } finally { busyHide(); }
+};
+$("showStep").onclick = () => showViews("step");
+$("showCurved").onclick = () => showViews("curved");
+function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+// ---------- library status and updates
+let libTimer;
+async function refreshLibrary() {
+  let r;
+  try { r = await fetch("/api/library").then(r => r.json()); } catch (e) { return; }
+  const a = r.active, u = r.update, btn = $("libUpdate");
+  $("libInfo").textContent = a
+    ? `${a.parts.toLocaleString()} parts` + (a.downloaded ? `, downloaded ${a.downloaded}` : "") + (a.path === "/ldraw" ? " (your own library)" : "")
+    : "No local library: parts are fetched from a mirror when needed.";
+  const busy = u.state === "downloading" || u.state === "indexing";
+  btn.disabled = busy;
+  let hint = "";
+  if (u.state === "downloading") hint = u.total ? `Downloading… ${(u.done / 1e6).toFixed(0)} of ${(u.total / 1e6).toFixed(0)} MB` : `Downloading… ${(u.done / 1e6).toFixed(0)} MB`;
+  else if (u.state === "indexing") hint = "Unpacking and indexing…";
+  else if (u.state === "error") hint = "Update failed: " + u.error;
+  else if (u.state === "done") hint = "Library updated.";
+  if (!busy && !r.persistent) hint += (hint ? " " : "") + "Updates are lost when the container stops unless you start it with -v printmybricks-data:/data (see README).";
+  if (r.user_library) hint += (hint ? " " : "") + "Your own library mounted at /ldraw is used first.";
+  $("libHint").textContent = hint;
+  clearTimeout(libTimer);
+  if (busy) libTimer = setTimeout(refreshLibrary, 1500);
+  else if (u.state === "done") search();
+}
+$("libUpdate").addEventListener("click", async () => {
+  $("libUpdate").disabled = true;
+  await fetch("/api/library/update", { method: "POST" }).catch(() => {});
+  refreshLibrary();
+});
+refreshLibrary();
+
+// ---------- 3D previews: LDraw original, smooth, and the STEP / curved STEP when made; cameras linked
+const viewer = (async () => {
+  try {
+    const THREE = await import("three");
+    const { OrbitControls } = await import("three-orbit");
+    function makePane(host) {
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.setPixelRatio(window.devicePixelRatio);
+      host.appendChild(renderer.domElement);
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 5000);
+      camera.up.set(0, 0, 1);
+      const controls = new OrbitControls(camera, renderer.domElement);
+      scene.add(new THREE.HemisphereLight(0xffffff, 0x777777, 1.6));
+      const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(1, -1.5, 2); scene.add(sun);
+      const pane = { renderer, scene, camera, controls, objs: [] };
+      const resize = () => { const w = host.clientWidth, h = host.clientHeight; if (!w || !h) return; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); };
+      new ResizeObserver(resize).observe(host); resize();
+      renderer.setAnimationLoop(() => { if (host.clientWidth) { controls.update(); renderer.render(scene, camera); } });
+      return pane;
+    }
+    const panes = [makePane($("canvasL")), makePane($("canvasR")), makePane($("canvasC"))];
+    // link the cameras: whichever one you drag, the others follow
+    let syncing = false;
+    for (const a of panes) a.controls.addEventListener("change", () => {
+      if (syncing) return; syncing = true;
+      for (const b of panes) if (b !== a) {
+        b.camera.position.copy(a.camera.position); b.camera.quaternion.copy(a.camera.quaternion);
+        b.controls.target.copy(a.controls.target); b.camera.zoom = a.camera.zoom; b.camera.updateProjectionMatrix();
+        b.controls.update();
+      }
+      syncing = false;
+    });
+
+    function build(m, colorFor, edgeAngle) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(m.position, 3));
+      g.setAttribute("normal", new THREE.Float32BufferAttribute(m.normal, 3));
+      const n = m.position.length / 3, col = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) colorFor(i).toArray(col, i * 3);
+      g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+      const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .6, metalness: 0, side: THREE.DoubleSide }));
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(g, edgeAngle), new THREE.LineBasicMaterial({ color: 0x333333, transparent: true, opacity: .35 }));
+      return [mesh, edges];
+    }
+    function buildSmooth(smooth) {
+      // indexed mesh -> flat-shaded triangles, so creased edges look sharp
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(smooth.position, 3));
+      g.setIndex(smooth.index);
+      const ng = g.toNonIndexed(); g.dispose(); ng.computeVertexNormals();
+      return [new THREE.Mesh(ng, new THREE.MeshStandardMaterial({ color: 0xd9b35b, roughness: .5, metalness: 0, side: THREE.DoubleSide }))];
+    }
+    function put(pane, objs) {
+      for (const o of pane.objs) { pane.scene.remove(o); o.geometry.dispose(); }
+      pane.objs = objs; if (objs.length) pane.scene.add(...objs);
+    }
+    function frame(sphere) {
+      for (const pane of panes) {
+        pane.controls.target.copy(sphere.center);
+        pane.camera.position.copy(sphere.center).add(new THREE.Vector3(1, -1.4, 1).normalize().multiplyScalar(sphere.radius * 3.8));
+        pane.camera.near = sphere.radius / 100; pane.camera.far = sphere.radius * 100; pane.camera.updateProjectionMatrix();
+        pane.controls.update();
+      }
+    }
+    const flat = new THREE.Color(0xc9c6bd), curved = new THREE.Color(0x3b7dd8), ldraw = new THREE.Color(0xd9b35b);
+    let shownFor = null;
+    return {
+      // orig: LDraw mesh, smooth: smooth mesh, cad: STEP or curved STEP preview (or null).
+      // The camera is only reset when a new part is shown.
+      show(key, orig, smooth, cad) {
+        const left = orig ? build(orig, () => ldraw, 1) : [];
+        const mid = smooth ? buildSmooth(smooth) : [];
+        const right = cad ? build(cad, i => cad.curved[i] ? curved : flat, 25) : [];
+        put(panes[0], left); put(panes[1], mid); put(panes[2], right);
+        if (key !== shownFor) {
+          const ref = (mid[0] || right[0] || left[0]).geometry; ref.computeBoundingSphere();
+          frame(ref.boundingSphere);   // same framing in every pane
+          shownFor = key;
+        } else {                       // the CAD pane just appeared: give it the others' camera
+          const a = panes[0], b = panes[2];
+          b.camera.position.copy(a.camera.position); b.camera.quaternion.copy(a.camera.quaternion);
+          b.controls.target.copy(a.controls.target); b.camera.near = a.camera.near; b.camera.far = a.camera.far;
+          b.camera.updateProjectionMatrix(); b.controls.update();
+        }
+        $("empty").hidden = true;
+      }
+    };
+  } catch (e) {
+    $("empty").textContent = "Preview unavailable in this browser. Conversion and saving still work.";
+    return null;
+  }
+})();
+</script>
+</body>
+</html>

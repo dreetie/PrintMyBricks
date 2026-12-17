@@ -1,0 +1,612 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrintMyBricks - report problems</title>
+<style>
+  :root {
+    --bg: #f4f4f1; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e2e2dc;
+    --accent: #c4281c; --accent-ink: #ffffff; --ok: #237a3b; --warn: #a15c00; --err: #b3261e; --view: #eceae4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --panel: #201f1d; --ink: #ecebe6; --muted: #a3a29b; --line: #34332f;
+            --accent: #e0483a; --view: #2a2926; --ok: #5cc27a; --warn: #e3a64a; --err: #f07167; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { display: flex; flex-direction: column; height: 100vh; margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 12px 20px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; }
+  header .meta { color: var(--muted); font-size: 13px; }
+  main { display: grid; grid-template-columns: 270px 1fr 320px; flex: 1; min-height: 0; }
+  nav, aside { overflow-y: auto; background: var(--panel); padding: 14px 16px; }
+  nav { border-right: 1px solid var(--line); } aside { border-left: 1px solid var(--line); }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+  section + section { margin-top: 22px; }
+  input[type=text], textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+         background: var(--bg); color: var(--ink); font: inherit; }
+  textarea { min-height: 60px; resize: vertical; }
+  .hint { color: var(--muted); font-size: 13px; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line);
+         background: var(--panel); color: var(--ink); font: inherit; cursor: pointer; text-decoration: none; }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  .btn:disabled { opacity: .4; pointer-events: none; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .results { max-height: 220px; overflow: auto; margin-top: 4px; }
+  .results button, .part { display: flex; gap: 8px; width: 100%; text-align: left; border: 0; background: none; color: var(--ink);
+         padding: 6px 8px; border-radius: 6px; cursor: pointer; font: inherit; align-items: baseline; }
+  .results button:hover, .part:hover { background: var(--bg); }
+  .results span { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .part[aria-current=true] { background: var(--bg); outline: 1.5px solid var(--accent); }
+  .part small { display: block; color: var(--muted); font-size: 12px; }
+  .part .x { margin-left: auto; color: var(--muted); }
+  .view { position: relative; background: var(--view); min-height: 300px; }
+  .canvas { position: absolute; inset: 0; }
+  .bar { position: absolute; left: 12px; right: 12px; top: 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; pointer-events: none; }
+  .bar > * { pointer-events: auto; }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+  .seg button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; padding: 5px 10px; cursor: pointer; }
+  .seg button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); }
+  .empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 30px; }
+  .empty > div { max-width: 560px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 22px; }
+  .empty ol { padding-left: 20px; margin: 8px 0; }
+  .pin { position: absolute; transform: translate(-50%, -100%); background: #ff2d55; color: #fff; font-size: 11px; font-weight: 700;
+         border-radius: 99px; padding: 1px 6px; pointer-events: none; }
+  .marks { list-style: none; padding: 0; margin: 8px 0 0; }
+  .marks li { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+  .marks li b { background: #ff2d55; color: #fff; border-radius: 99px; padding: 0 7px; font-size: 12px; }
+  .marks li button { border: 0; background: none; color: var(--muted); font-size: 18px; cursor: pointer; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; font-size: 13px; }
+  dt { color: var(--muted); } dd { margin: 0; }
+  .note { border-left: 4px solid var(--warn); background: var(--bg); padding: 10px 12px; border-radius: 6px; font-size: 13px; }
+  .note.info { border-left-color: var(--ok); }
+  kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  dialog { width: min(820px, 94vw); border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); padding: 18px 20px; }
+  dialog textarea.out { min-height: 300px; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .check { display: flex; align-items: center; gap: 8px; margin: 4px 0; cursor: pointer; }
+  .spinner { width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%;
+             display: inline-block; animation: spin .8s linear infinite; vertical-align: -2px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (max-width: 900px) { body { height: auto; } main { grid-template-columns: 1fr; } .view { min-height: 420px; } }
+  .tabs { display: flex; gap: 2px; padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .tabs a { padding: 10px 16px; margin-bottom: -1px; color: var(--muted); text-decoration: none; font: 600 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+            border-bottom: 2px solid transparent; }
+  .tabs a:hover { color: var(--ink); }
+  .tabs a[aria-current=page] { color: var(--ink); border-bottom-color: var(--accent); }
+  /* slim scrollbars that follow the light/dark theme */
+  :root { color-scheme: light dark; }
+  * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+</style>
+</head>
+<body>
+<nav class="tabs" aria-label="Sections"><a href="/">Single parts</a><a href="/model">Models</a><a href="/report" aria-current="page">Report problems</a><span style="order:99;margin-left:auto;align-self:center;padding:6px 0;font:12px/1.3 system-ui,sans-serif;color:var(--muted)" title="This is an independent project for personal use, not for selling copies of parts.">Unofficial tool for LEGO&reg;-compatible parts. LEGO&reg; is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this project.</span></nav>
+<header>
+  <h1>Report problems</h1>
+  <span class="meta">Add parts, point at what's wrong on the 3D model, then make a report for your AI assistant.</span>
+  <span style="margin-left:auto" class="row">
+    <button id="make" class="btn primary" type="button" disabled>Make report</button>
+  </span>
+</header>
+<main>
+  <nav>
+    <section>
+      <h2>Add a part</h2>
+      <input id="q" type="text" placeholder="Part number or name, e.g. 3626c" autocomplete="off">
+      <div id="results" class="results"></div>
+      <div class="row" style="margin-top:6px">
+        <label class="btn" title="An LDraw .dat file of your own">Open .dat file<input id="file" type="file" accept=".dat,.ldr" hidden></label>
+        <button id="addLast" class="btn" type="button" hidden></button>
+      </div>
+    </section>
+    <section>
+      <h2>Parts in this report</h2>
+      <div id="list"></div>
+      <p id="listHint" class="hint">None yet.</p>
+    </section>
+    <section>
+      <details>
+        <summary class="hint">Problem with a whole model?</summary>
+        <p class="hint">Add the parts that look wrong here (their numbers are in the parts list on the Models tab).
+          The report also includes your last export on the Models tab, with its settings and messages.</p>
+      </details>
+    </section>
+  </nav>
+  <div class="view">
+    <div id="canvas" class="canvas"></div>
+    <div class="bar" id="bar" hidden>
+      <div id="modes" class="seg">
+        <button data-mode="smooth" type="button" title="1">Smooth STL</button>
+        <button data-mode="step" type="button" title="2">STEP</button>
+        <button data-mode="ldraw" type="button" title="3">LDraw original</button>
+      </div>
+      <div class="seg"><button id="wire" type="button" aria-pressed="false" title="W">Edges</button></div>
+      <label class="hint" title="Size of a mark">Mark size <input id="radius" type="range" min="1" max="15" step="1" value="4"></label>
+    </div>
+    <div id="empty" class="empty">
+      <div>
+        <h2>How it works</h2>
+        <ol>
+          <li><b>Add a part</b> on the left that converts wrong (or one you just converted on Single parts).</li>
+          <li><b>Point at the problem</b>: click on the model to put a mark, hold <kbd>Shift</kbd> and drag to paint an area.
+            Switch between smooth STL, STEP and the LDraw original. Write what's wrong next to each mark.</li>
+          <li>Add more parts if you like, then press <b>Make report</b>. Copy it and give it to your AI assistant
+            (Claude, ChatGPT, …) together with your copy of the code. The marks are in it as 3D points in mm, so the AI
+            knows exactly where to look.</li>
+        </ol>
+        <p class="note"><b>Please don't open GitHub issues or pull requests with these reports. I don't read them.</b>
+          This project is shared as it is, for people who want to fork it and adapt it themselves. The report is for
+          you and your own AI, working in your own fork.</p>
+        <p class="hint" style="margin-bottom:0">Nothing is sent anywhere. Your parts and marks are kept in this browser until you remove them.</p>
+      </div>
+    </div>
+  </div>
+  <aside>
+    <div id="side" hidden>
+      <section>
+        <h2 id="partTitle">Part</h2>
+        <div id="partSub" class="hint"></div>
+        <textarea id="note" placeholder="What's wrong with this part? (optional if the marks say it)" style="margin-top:8px"></textarea>
+      </section>
+      <section>
+        <h2>Marked spots</h2>
+        <p class="hint" style="margin:0">Click on the model to mark a spot. <kbd>Shift</kbd>+drag paints an area. <kbd>Z</kbd> removes the last one.</p>
+        <ul id="marks" class="marks"></ul>
+      </section>
+      <section>
+        <h2>Conversion</h2>
+        <dl id="info"></dl>
+      </section>
+      <section class="hint">
+        <kbd>1</kbd>–<kbd>3</kbd> view · <kbd>W</kbd> edges · <kbd>Z</kbd> undo mark · <kbd>F</kbd> reset view
+      </section>
+    </div>
+  </aside>
+</main>
+
+<dialog id="dlg">
+  <h2 style="margin-top:0">Report for your AI assistant</h2>
+  <p class="note" style="margin-top:0">For you and your AI, in your own fork. Please don't post it as a GitHub issue: I don't read them.</p>
+  <label class="hint" for="general">Anything else the AI should know? (optional: what you were trying, which output you use)</label>
+  <textarea id="general"></textarea>
+  <div class="row" style="margin:6px 0">
+    <label class="check"><input id="incModel" type="checkbox"> Last model export <span id="modelWhen" class="hint"></span></label>
+    <label class="check"><input id="incLog" type="checkbox" checked> Converter log</label>
+    <label class="check"><input id="incGuide" type="checkbox" checked> Guide to the code</label>
+  </div>
+  <textarea id="out" class="out" readonly></textarea>
+  <div class="row" style="margin-top:10px">
+    <button id="copy" class="btn primary" type="button">Copy report</button>
+    <button id="save" class="btn" type="button">Download as .md</button>
+    <span id="msg" class="hint"></span>
+    <button class="btn" type="button" style="margin-left:auto" onclick="this.closest('dialog').close()">Close</button>
+  </div>
+</dialog>
+
+<script>
+  // keep settings saved under the project's old name (one-time copy, old keys are left alone)
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i);
+    if (k.startsWith("ldraw2step.")) { const n = "printmybricks." + k.slice(11);
+      if (localStorage.getItem(n) === null) localStorage.setItem(n, localStorage.getItem(k)); } } } catch (e) {}
+</script>
+<script>
+  // same three.js as the other tabs: served by the container, else from a CDN
+  const local = { "three": "/vendor/three.module.js", "orbit": "/vendor/OrbitControls.js" };
+  const cdn = { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "orbit": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js" };
+  const useLocal = (() => { const x = new XMLHttpRequest(); x.open("HEAD", local.three, false);
+                            try { x.send(); return x.status === 200; } catch (e) { return false; } })();
+  const m = useLocal ? local : cdn;
+  const s = document.createElement("script"); s.type = "importmap";
+  s.textContent = JSON.stringify({ imports: { "three": m.three, "three-orbit": m.orbit } });
+  document.currentScript.after(s);
+</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three-orbit";
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const read = k => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } };
+
+// ---------------------------------------------------------------- saved state (this browser only)
+// parts: [{ name, src: {part}|{filename, content}, note, marks: [], info }]. Meshes are not saved:
+// a part is converted again when you open it after a reload.
+const KEY = "printmybricks.report";
+let store = read(KEY) || { parts: [] };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); }
+                       catch (e) { /* too big (uploaded files): keep it in this tab */ } };
+let cur = -1, mode = "smooth", wire = false;
+const results = new Map();          // name -> convert response (meshes), this tab only
+const converting = new Map();       // name -> promise
+
+// ---------------------------------------------------------------- 3D view
+const host = $("canvas");
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+host.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 5000);
+camera.up.set(0, 0, 1);
+const controls = new OrbitControls(camera, renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x777777, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(1, -1.5, 2);
+camera.add(sun); scene.add(camera);
+const markGroup = new THREE.Group(); scene.add(markGroup);
+let meshObj = null, edgeObj = null, pins = [];
+const resize = () => { const w = host.clientWidth, h = host.clientHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); };
+new ResizeObserver(resize).observe(host); resize();
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); placePins(); });
+
+const COLORS = { smooth: 0xd9b35b, step: 0xc9c6bd, ldraw: 0xd9b35b };
+function geometryFor(r, m) {
+  const src = m === "smooth" ? r.smooth : m === "step" ? r.mesh : r.original;
+  if (!src) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(src.position, 3));
+  if (src.index) g.setIndex(src.index);
+  const ng = src.index ? g.toNonIndexed() : g;
+  ng.computeVertexNormals(); ng.computeBoundingSphere();
+  return ng;
+}
+function setMesh(g) {
+  for (const o of [meshObj, edgeObj]) if (o) { scene.remove(o); o.geometry.dispose(); }
+  meshObj = edgeObj = null;
+  if (!g) return;
+  meshObj = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: COLORS[mode], roughness: .55, metalness: 0, side: THREE.DoubleSide }));
+  scene.add(meshObj);
+  if (wire || mode === "ldraw") {
+    edgeObj = new THREE.LineSegments(new THREE.EdgesGeometry(g, mode === "ldraw" ? 1 : 20),
+                                     new THREE.LineBasicMaterial({ color: 0x333333, transparent: true, opacity: .35 }));
+    scene.add(edgeObj);
+  }
+}
+function frame(sphere) {
+  controls.target.copy(sphere.center);
+  camera.position.copy(sphere.center).add(new THREE.Vector3(1, -1.4, 1).normalize().multiplyScalar(sphere.radius * 3.6));
+  camera.near = sphere.radius / 100; camera.far = sphere.radius * 100; camera.updateProjectionMatrix(); controls.update();
+}
+let framedFor = null, partRadius = 10;
+const markRadius = () => Math.round(partRadius * $("radius").value) / 100;   // slider: % of the part size
+
+function showEmpty(html) {
+  $("empty").hidden = !html;
+  if (html) $("empty").innerHTML = html;
+}
+const INTRO = $("empty").innerHTML;
+async function show() {
+  const p = store.parts[cur];
+  $("bar").hidden = !p; $("side").hidden = !p;
+  if (!p) { setMesh(null); drawMarks(); return showEmpty(INTRO); }
+  let r = results.get(p.name);
+  if (!r) {
+    setMesh(null); drawMarks();
+    showEmpty(`<div><span class="spinner"></span> Converting ${esc(p.name)}… (large parts can take a minute)</div>`);
+    try { r = await convert(p); } catch (e) {
+      if (store.parts[cur] === p) showEmpty(`<div><b>Could not convert ${esc(p.name)}</b><p class="hint">${esc(e.message)}</p>
+        <p class="hint">You can still describe the problem on the right; the error goes into the report.</p></div>`);
+      return;
+    }
+    if (store.parts[cur] !== p) return;   // the user moved on
+  }
+  let m = mode;
+  if (m === "smooth" && !r.smooth) m = "step";
+  if (m === "step" && !r.mesh) {
+    setMesh(null); drawMarks(); renderSide();
+    showEmpty(`<div>The STEP file wasn't made for this part (by default only the meshes are made, it's faster).
+      <p><button id="mkStep" class="btn primary" type="button">Make the STEP file</button></p></div>`);
+    $("mkStep").onclick = async () => {
+      showEmpty(`<div><span class="spinner"></span> Making the STEP file for ${esc(p.name)}… (large parts can take a minute)</div>`);
+      try {
+        const res = await fetch("/api/step", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: r.id }) });
+        const j = await res.json();
+        if (!res.ok || j.error) throw new Error(j.error || res.statusText);
+        r.mesh = j.mesh;
+        const i = j.info;
+        Object.assign(p.info, { step: true, valid: i.valid, solids: i.solids, open_shells: i.open_shells, faces: i.faces, volume_mm3: i.volume_mm3,
+                                notes: [...new Set([...(p.info.notes || []), ...(i.notes || [])])] });
+        save();
+      } catch (e) { p.info.notes = [...(p.info.notes || []), "STEP failed: " + e.message]; save(); }
+      if (store.parts[cur] === p) show();
+    };
+    return;
+  }
+  const g = geometryFor(r, m);
+  setMesh(g);
+  showEmpty(g ? "" : `<div>No ${esc(m)} mesh for this part.</div>`);
+  if (g && framedFor !== p.name) { frame(g.boundingSphere); partRadius = g.boundingSphere.radius; framedFor = p.name; }
+  drawMarks(); renderSide();
+}
+
+// ---------------------------------------------------------------- converting
+function convert(p) {
+  if (!converting.has(p.name)) {
+    const job = (async () => {
+      const body = p.src.part ? { part: p.src.part } : { filename: p.src.filename, content: p.src.content };
+      const res = await fetch("/api/convert", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const r = await res.json();
+      if (!res.ok) { p.error = r.error || res.statusText; save(); renderList(); throw new Error(p.error); }
+      results.set(p.name, r);
+      const i = r.info;
+      p.error = null;
+      p.info = { part: i.part, title: i.title, step: i.step !== false, valid: i.valid, solids: i.solids, open_shells: i.open_shells, faces: i.faces,
+                 volume_mm3: i.volume_mm3, seconds: i.seconds, ldraw_triangles: i.ldraw_triangles, notes: i.notes, missing: i.missing,
+                 smooth: i.smooth, obj: i.obj };
+      save(); renderList();
+      return r;
+    })();
+    converting.set(p.name, job);
+    job.catch(() => converting.delete(p.name));
+  }
+  return converting.get(p.name);
+}
+function addPart(src, label) {
+  let name = label.replace(/\.(dat|ldr)$/i, "");
+  const have = store.parts.findIndex(p => p.name === name);
+  if (have >= 0) return go(have);
+  store.parts.push({ name, src, note: "", marks: [], added: new Date().toISOString() });
+  save(); go(store.parts.length - 1);
+}
+
+// ---------------------------------------------------------------- marking spots on the model
+const ray = new THREE.Raycaster();
+function hit(ev) {
+  if (!meshObj) return null;
+  const r = renderer.domElement.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2((ev.clientX - r.left) / r.width * 2 - 1, -(ev.clientY - r.top) / r.height * 2 + 1), camera);
+  const h = ray.intersectObject(meshObj, false)[0];
+  return h ? { p: h.point, n: h.face ? h.face.normal : null } : null;
+}
+const round = v => Math.round(v * 100) / 100;
+const vec = v => [round(v.x), round(v.y), round(v.z)];
+function addMark(h) {
+  const p = store.parts[cur];
+  p.marks.push({ view: mode === "smooth" && !results.get(p.name)?.smooth ? "step" : mode, points: [vec(h.p)], normal: h.n ? vec(h.n) : null,
+                 radius: markRadius(), note: "", camera: { position: vec(camera.position), target: vec(controls.target) } });
+  save(); drawMarks(); renderSide(); renderList();
+  return p.marks[p.marks.length - 1];
+}
+{
+  const el = renderer.domElement;
+  let down = null, stroke = null, pending = false;
+  el.addEventListener("pointerdown", ev => {
+    down = { x: ev.clientX, y: ev.clientY };
+    if (ev.shiftKey && ev.button === 0) {              // paint mode
+      controls.enabled = false;
+      const h = hit(ev);
+      stroke = h ? addMark(h) : null;
+      el.setPointerCapture(ev.pointerId);
+    }
+  });
+  el.addEventListener("pointermove", ev => {
+    if (!stroke || pending) return;
+    pending = true;
+    requestAnimationFrame(() => {
+      pending = false;
+      const h = hit(ev); if (!h || !stroke) return;
+      const last = stroke.points[stroke.points.length - 1];
+      if (h.p.distanceTo(new THREE.Vector3(...last)) >= stroke.radius * 0.7) { stroke.points.push(vec(h.p)); save(); drawMarks(); }
+    });
+  });
+  el.addEventListener("pointerup", ev => {
+    if (stroke) { stroke = null; controls.enabled = true; renderSide(); return; }
+    if (!down || ev.button !== 0) return;
+    if (Math.hypot(ev.clientX - down.x, ev.clientY - down.y) < 4) { const h = hit(ev); if (h) addMark(h); }
+    down = null;
+  });
+}
+function drawMarks() {
+  markGroup.clear();
+  for (const p of pins) p.el.remove();
+  pins = [];
+  const p = store.parts[cur];
+  if (!p || !meshObj) return;
+  p.marks.forEach((m, i) => {
+    for (const pt of m.points) {
+      const s = new THREE.Mesh(new THREE.SphereGeometry(m.radius, 16, 12),
+        new THREE.MeshBasicMaterial({ color: 0xff2d55, transparent: true, opacity: .45, depthWrite: false }));
+      s.position.set(...pt); markGroup.add(s);
+    }
+    const el = document.createElement("div"); el.className = "pin"; el.textContent = i + 1;
+    host.parentElement.appendChild(el);
+    pins.push({ el, at: new THREE.Vector3(...m.points[0]) });
+  });
+}
+const tmp = new THREE.Vector3();
+function placePins() {
+  const w = host.clientWidth, h = host.clientHeight;
+  for (const pin of pins) {
+    tmp.copy(pin.at).project(camera);
+    pin.el.style.left = ((tmp.x + 1) / 2 * w) + "px"; pin.el.style.top = ((1 - tmp.y) / 2 * h - 16) + "px";
+    pin.el.hidden = tmp.z > 1;
+  }
+}
+
+// ---------------------------------------------------------------- side panels
+function renderList() {
+  $("list").innerHTML = "";
+  store.parts.forEach((p, i) => {
+    const b = document.createElement("button");
+    b.className = "part"; b.setAttribute("aria-current", i === cur);
+    b.innerHTML = `<span><b></b><small></small></span><span class="x" title="Remove from the report">×</span>`;
+    b.querySelector("b").textContent = p.name + (p.marks.length ? ` · ${p.marks.length} mark${p.marks.length > 1 ? "s" : ""}` : "");
+    b.querySelector("small").textContent = p.error ? "failed: " + p.error : converting.has(p.name) && !results.has(p.name) ? "converting…" : (p.info && p.info.title) || "";
+    b.onclick = e => {
+      if (e.target.classList.contains("x")) {
+        if ((p.marks.length || p.note) && !confirm(`Remove ${p.name} and its marks from the report?`)) return;
+        store.parts.splice(i, 1); results.delete(p.name); converting.delete(p.name); save();
+        return go(Math.min(cur, store.parts.length - 1));
+      }
+      go(i);
+    };
+    $("list").appendChild(b);
+  });
+  $("listHint").hidden = store.parts.length > 0;
+  const n = store.parts.filter(hasProblem).length;
+  $("make").disabled = !n;
+  $("make").textContent = n ? `Make report (${n} part${n > 1 ? "s" : ""})` : "Make report";
+}
+const hasProblem = p => p.marks.length || (p.note && p.note.trim()) || p.error;
+function renderSide() {
+  const p = store.parts[cur];
+  if (!p) return;
+  $("partTitle").textContent = p.name;
+  $("partSub").textContent = (p.info && p.info.title) || (p.src.filename ? "your file " + p.src.filename : "");
+  if (document.activeElement !== $("note")) $("note").value = p.note || "";
+  $("marks").innerHTML = "";
+  p.marks.forEach((m, i) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<b>${i + 1}</b><input type="text" placeholder="What's wrong here?"><button title="Remove">×</button>`;
+    const inp = li.querySelector("input");
+    inp.value = m.note; inp.title = `${m.view} view, ${m.points.length > 1 ? m.points.length + " points painted" : "at " + m.points[0].join(", ") + " mm"}`;
+    inp.oninput = () => { m.note = inp.value; save(); };
+    li.querySelector("button").onclick = () => { p.marks.splice(i, 1); save(); renderSide(); drawMarks(); renderList(); };
+    $("marks").appendChild(li);
+  });
+  if (!p.marks.length) $("marks").innerHTML = `<li class="hint">No marks yet.</li>`;
+  const i = p.info, rows = [];
+  if (i) {
+    rows.push(["STEP", i.step === false ? "not made (switch to the STEP view to make it)" : (i.valid && i.solids === 1 && !i.open_shells ? "one valid solid" : "not one valid solid") + `, ${i.faces} faces`]);
+    if (i.smooth) rows.push(["Smooth", `${i.smooth.triangles.toLocaleString()} triangles`]);
+    rows.push(["Time", i.seconds + " s"]);
+    for (const n of i.notes || []) rows.push(["Note", n]);
+    if (i.missing && i.missing.length) rows.push(["Missing", i.missing.join(", ")]);
+  } else if (p.error) rows.push(["Error", p.error]);
+  $("info").innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+}
+function go(i) {
+  cur = i; renderList(); renderSide(); show();
+}
+function setMode(m) {
+  mode = m;
+  for (const b of $("modes").children) b.setAttribute("aria-pressed", b.dataset.mode === m);
+  show();
+}
+for (const b of $("modes").children) b.onclick = () => setMode(b.dataset.mode);
+$("wire").onclick = () => { wire = !wire; $("wire").setAttribute("aria-pressed", wire); show(); };
+$("note").oninput = () => { const p = store.parts[cur]; if (p) { p.note = $("note").value; save(); renderList(); } };
+document.addEventListener("keydown", e => {
+  if (e.target.matches("input, textarea") || e.metaKey || e.ctrlKey || e.altKey || cur < 0 || $("dlg").open) return;
+  const k = e.key.toLowerCase();
+  if (k === "1") setMode("smooth"); else if (k === "2") setMode("step"); else if (k === "3") setMode("ldraw");
+  else if (k === "w") $("wire").click();
+  else if (k === "f") { if (meshObj) frame(meshObj.geometry.boundingSphere); }
+  else if (k === "z") { const p = store.parts[cur]; if (p) { p.marks.pop(); save(); renderSide(); drawMarks(); renderList(); } }
+  else return;
+  e.preventDefault();
+});
+
+// ---------------------------------------------------------------- adding parts
+let searchTimer;
+$("q").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(search, 200); });
+$("q").addEventListener("keydown", e => { const v = $("q").value.trim(); if (e.key === "Enter" && v) addPart({ part: v }, v); });
+async function search() {
+  const q = $("q").value.trim();
+  $("results").innerHTML = "";
+  if (!q) return;
+  const r = await fetch("/api/search?q=" + encodeURIComponent(q)).then(r => r.json()).catch(() => ({ results: [] }));
+  for (const it of r.results || []) {
+    const b = document.createElement("button");
+    b.innerHTML = `<b></b><span></span>`;
+    b.querySelector("b").textContent = it.file.replace(/\.dat$/i, "");
+    b.querySelector("span").textContent = it.title;
+    b.onclick = () => { $("q").value = ""; $("results").innerHTML = ""; addPart({ part: it.file }, it.file); };
+    $("results").appendChild(b);
+  }
+}
+$("file").addEventListener("change", async e => {
+  const f = e.target.files[0]; if (!f) return;
+  addPart({ filename: f.name, content: await f.text() }, f.name);
+  e.target.value = "";
+});
+// the part you converted last on the Single parts tab
+const lastPart = read("printmybricks.lastPart");
+if (lastPart && lastPart.part && !lastPart.options?.uploaded) {
+  $("addLast").hidden = false;
+  $("addLast").textContent = "Add " + lastPart.part.replace(/\.dat$/i, "") + " (last converted)";
+  $("addLast").onclick = () => addPart({ part: lastPart.part }, lastPart.part);
+}
+// /report?add=3626c (link from the Single parts tab)
+const want = new URLSearchParams(location.search).get("add");
+if (want) { history.replaceState(null, "", "/report"); addPart({ part: want }, want); }
+
+// ---------------------------------------------------------------- the report
+const lastModel = read("printmybricks.lastModel");
+$("modelWhen").textContent = lastModel ? `(${lastModel.model || "model"}, ${new Date(lastModel.when).toLocaleString()})` : "(none)";
+$("incModel").disabled = !lastModel;
+let library = null, logLines = [];
+const GUIDE = `## Guide for the AI
+You are helping fix a problem in PrintMyBricks, a converter from LDraw parts and models to STEP, STL, OBJ, USD and 3MF
+(Python, OpenCASCADE via cadquery-ocp, runs in a Podman/Docker container with a small web GUI on port 8080).
+Where things live in \`printmybricks/\`:
+- \`parser.py\`, \`library.py\`: reading LDraw files and finding parts in the library
+- \`builder.py\`: the STEP solid (circle primitives become true cylinders/cones, sewing, fusing)
+- \`curved.py\`: "curved" STEP with NURBS surfaces
+- \`smooth.py\`, \`declutter.py\`: smooth STL/OBJ/USD (crease-aware subdivision)
+- \`meshexport.py\`, \`solidify.py\`, \`closing.py\`: OBJ export and watertight meshes
+- \`assembly.py\`, \`clearance.py\`: whole models to 3MF per colour, stud/hole clearance
+- \`mecabricks.py\`: Mecabricks .zmbx import
+- \`web.py\`, \`static/\`: the web GUI
+Reproduce a part: \`python -m printmybricks.cli <part>.dat --stl --smooth -o out\`
+(models: \`python -m printmybricks.assembly model.mpd -o out\`).
+Marks are 3D points in mm, Z up, in the same frame as the STEP/STL files. "view" says on which output the user
+marked it: smooth (smooth STL), step (STEP), ldraw (the original LDraw mesh). A painted area is a list of points.
+Fixes should work for all parts, not only the ones in this report: test a few other parts too.`;
+
+function build() {
+  const L = ["# PrintMyBricks problem report", ""];
+  const probs = store.parts.filter(hasProblem);
+  L.push(`${probs.length} part${probs.length === 1 ? "" : "s"} with problems.`, "");
+  if ($("general").value.trim()) L.push($("general").value.trim(), "");
+  for (const p of probs) {
+    L.push(`## ${p.name}` + (p.info && p.info.title ? ` (${p.info.title})` : "") + (p.src.filename ? ` · user's own file ${p.src.filename}` : ""));
+    if (p.note && p.note.trim()) L.push(p.note.trim());
+    if (p.error) L.push(`Conversion failed: ${p.error}`);
+    p.marks.forEach((m, i) => {
+      const where = m.points.length > 1 ? `painted area, ${m.points.length} points from ${m.points[0].join(", ")}` : `at ${m.points[0].join(", ")}`;
+      L.push(`${i + 1}. ${m.note || "(no note)"} · ${m.view} view, ${where} mm, radius ${m.radius} mm`);
+    });
+    if (p.info && p.info.step === false) L.push(`Converter said: meshes only (no STEP made), ${p.info.seconds} s` + ((p.info.notes || []).length ? "; notes: " + p.info.notes.join("; ") : ""));
+    else if (p.info) L.push(`Converter said: STEP ${p.info.valid && p.info.solids === 1 && !p.info.open_shells ? "one valid solid" : "NOT one valid solid"}, ${p.info.faces} faces, ${p.info.seconds} s` +
+                       ((p.info.notes || []).length ? "; notes: " + p.info.notes.join("; ") : ""));
+    L.push("");
+  }
+  L.push("## Setup");
+  const a = library && library.active;
+  L.push("- LDraw library: " + (a ? Object.entries(a).map(([k, v]) => `${k} ${typeof v === "object" ? JSON.stringify(v) : v}`).join(", ") : "unknown"));
+  L.push("- Browser: " + navigator.userAgent);
+  L.push("- Report made: " + new Date().toISOString(), "");
+  if ($("incModel").checked && lastModel) L.push("## Last model export (Models tab)", "```json", JSON.stringify(lastModel, null, 1), "```", "");
+  if ($("incLog").checked && logLines.length) L.push("## Converter log (last lines)", "```", ...logLines.slice(-60), "```", "");
+  if ($("incGuide").checked) L.push(GUIDE, "");
+  const data = probs.map(p => ({ part: p.name, file: p.src.filename || null, note: p.note || "", error: p.error || null, marks: p.marks, info: p.info || null }));
+  L.push("<details><summary>Data for the AI (marks as JSON)</summary>", "", "```json", JSON.stringify({ parts: data }), "```", "</details>");
+  $("out").value = L.join("\n") + "\n";
+}
+$("make").onclick = async () => {
+  const [lib, lg] = await Promise.all([fetch("/api/library").then(r => r.json()).catch(() => null),
+                                       fetch("/api/log").then(r => r.json()).catch(() => null)]);
+  library = lib; logLines = (lg && lg.lines) || [];
+  build(); $("msg").textContent = ""; $("dlg").showModal();
+};
+for (const id of ["general", "incModel", "incLog", "incGuide"]) { $(id).addEventListener("input", build); $(id).addEventListener("change", build); }
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("out").value); $("msg").textContent = "Copied. Paste it to your AI assistant."; }
+  catch (e) { $("out").select(); document.execCommand("copy"); $("msg").textContent = "Copied."; }
+};
+$("save").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([$("out").value], { type: "text/markdown" }));
+  a.download = "printmybricks-report.md"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+
+
+setMode(mode);
+if (cur < 0 && store.parts.length) go(0); else renderList();
+</script>
+</body>
+</html>

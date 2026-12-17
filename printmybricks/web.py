@@ -1,0 +1,806 @@
+"""Small web GUI: pick a part (search the library or upload a .dat), preview it, download STEP.
+
+Run:  python -m printmybricks.web   (then open http://localhost:8080)
+Uses only the Python standard library on top of the converter itself.
+"""
+import io
+import json
+import os
+import re
+import socket
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import uuid
+import zipfile
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from urllib.parse import urlparse, parse_qs
+
+import numpy as np
+from OCP.BRepMesh import BRepMesh_IncrementalMesh
+from OCP.BRep import BRep_Tool
+from OCP.BRepAdaptor import BRepAdaptor_Surface
+from OCP.GeomAbs import GeomAbs_Plane
+from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
+from OCP.TopLoc import TopLoc_Location
+from OCP.TopoDS import TopoDS
+
+from .library import Library
+from . import libupdate
+from .cli import build_shape, write_step, write_stl
+from .builder import _iter, LDU_MM
+from .parser import flatten
+from .meshexport import write_obj, hires_flatten
+from .smooth import blender_cage, cage_mesh, write_smooth, write_usd
+
+HERE = os.path.dirname(__file__)
+WORK = os.environ.get("PRINTMYBRICKS_WORK", os.path.join(tempfile.gettempdir(), "printmybricks"))
+os.makedirs(WORK, exist_ok=True)
+
+_convert_lock = threading.Lock()   # OpenCASCADE booleans are run one at a time
+_results = {}                       # id -> (step path, download name, created)
+_parts = {}                         # id -> part file, for the curved STEP made on request
+
+
+def make_library():
+    roots = [r for r in os.environ.get("LDRAWDIR", "").split(os.pathsep) if r]
+    download = os.environ.get("LDRAW_DOWNLOAD", "1") == "1"
+    cache = os.environ.get("LDRAW_CACHE", os.path.join(WORK, "cache"))
+    return Library(roots, cache, download)
+
+
+LIB = make_library()
+
+
+# ------------------------------------------------------------------ part index
+class PartIndex:
+    """Part number + title list for the search box, built in the background."""
+
+    def __init__(self, roots, quiet=False):
+        self.items = []
+        self.ready = False
+        self.quiet = quiet
+        threading.Thread(target=self._build, args=(roots,), daemon=True).start()
+
+    def _build(self, roots):
+        items = {}
+        for root in roots:
+            d = os.path.join(root, "parts")
+            if not os.path.isdir(d):
+                continue
+            for fn in os.listdir(d):
+                if not fn.lower().endswith(".dat"):
+                    continue
+                try:
+                    with open(os.path.join(d, fn), encoding="utf-8", errors="replace") as f:
+                        title = f.readline()[2:].strip()
+                except OSError:
+                    continue
+                if title.startswith("~Moved") or title.startswith("~"):
+                    continue  # moved / sub-assembly helper parts
+                items[fn.lower()] = (fn, title)
+        self.items = sorted(items.values(), key=lambda t: _natural(t[0]))
+        self.ready = True
+        url = f"http://localhost:{os.environ.get('PORT', '8080')}"
+        if self.quiet:
+            return
+        if self.items:
+            print(f"Ready: {len(self.items)} parts indexed. Open {url} in your browser.", flush=True)
+        else:
+            print(f"Ready, but no local LDraw library was found, so search is empty. Type a part "
+                  f"number and it will be downloaded from a public mirror. Open {url}.", flush=True)
+
+    def search(self, q, limit=40):
+        q = q.strip().lower()
+        if not q:
+            return []
+        words = q.split()
+        out = []
+        for fn, title in self.items:
+            tokens = re.findall(r"[a-z]+|\d+[a-z]*", (fn[:-4] + " " + title).lower())
+            if fn.lower().startswith(q) or all(any(t == w if w.isdigit() else t.startswith(w) for t in tokens) for w in words):
+                out.append({"file": fn, "title": title})
+                if len(out) >= limit:
+                    break
+        return out
+
+
+def _natural(s):
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", s.lower())]
+
+
+INDEX = PartIndex(LIB.roots[:-1] if LIB.cache_dir else LIB.roots)
+
+
+# ------------------------------------------------------------------ library updates
+DATA = os.environ.get("LDRAW_DATA", os.path.join(WORK, "data"))
+UPDATE = {"state": "idle", "done": 0, "total": 0, "error": None}
+
+
+def library_status():
+    """Which library is in use, how many parts, and whether updates persist."""
+    active = None
+    for root in LIB.roots:
+        if LIB.cache_dir and root == LIB.cache_dir:
+            continue
+        info = libupdate.library_info(root)
+        if info:
+            active = info
+            break
+    return {"active": active, "update": dict(UPDATE),
+            "persistent": os.path.ismount(DATA) if os.path.isdir(DATA) else False,
+            "user_library": bool(libupdate.library_info("/ldraw"))}
+
+
+def _run_update():
+    global LIB, INDEX
+    def progress(done, total):
+        UPDATE.update(done=done, total=total)
+    try:
+        UPDATE.update(state="downloading", done=0, total=0, error=None)
+        log("Updating LDraw library ...")
+        libupdate.download(os.path.join(DATA, "ldraw"), progress)
+        UPDATE["state"] = "indexing"
+        with _convert_lock:
+            LIB = make_library()
+            INDEX = PartIndex(LIB.roots[:-1] if LIB.cache_dir else LIB.roots, quiet=True)
+        while not INDEX.ready:
+            time.sleep(0.2)
+        UPDATE["state"] = "done"
+        log(f"Library updated: {len(INDEX.items)} parts")
+    except Exception as e:
+        UPDATE.update(state="error", error=str(e))
+        log(f"Library update failed: {e}")
+
+
+def start_update():
+    if UPDATE["state"] in ("downloading", "indexing"):
+        return False
+    threading.Thread(target=_run_update, daemon=True).start()
+    return True
+
+
+# ------------------------------------------------------------------ conversion
+def preview_mesh(shape):
+    """Triangles for the browser preview: flat position/normal arrays + curved flag."""
+    BRepMesh_IncrementalMesh(shape, 0.05, False, 0.3, True)
+    pos, nrm, curved = [], [], []
+    for f in _iter(shape, TopAbs_FACE):
+        face = TopoDS.Face_s(f)
+        loc = TopLoc_Location()
+        tri = BRep_Tool.Triangulation_s(face, loc)
+        if tri is None:
+            continue
+        tr = loc.Transformation()
+        P = np.array([[p.X(), p.Y(), p.Z()] for p in
+                      (tri.Node(i).Transformed(tr) for i in range(1, tri.NbNodes() + 1))])
+        T = np.array([tri.Triangle(i).Get() for i in range(1, tri.NbTriangles() + 1)]) - 1
+        if face.Orientation() == TopAbs_REVERSED:
+            T = T[:, [0, 2, 1]]
+        V = P[T]                                   # (n, 3, 3)
+        n = np.cross(V[:, 1] - V[:, 0], V[:, 2] - V[:, 0])
+        n /= np.linalg.norm(n, axis=1)[:, None] + 1e-12
+        pos.append(V.reshape(-1, 3))
+        nrm.append(np.repeat(n, 3, axis=0))
+        is_curved = BRepAdaptor_Surface(face).GetType() != GeomAbs_Plane
+        curved.append(np.full(len(T) * 3, 1 if is_curved else 0, dtype=np.int8))
+    if not pos:
+        return None
+    return {"position": np.round(np.concatenate(pos), 3).ravel().tolist(),
+            "normal": np.round(np.concatenate(nrm), 3).ravel().tolist(),
+            "curved": np.concatenate(curved).tolist()}
+
+
+TIMEOUT = int(os.environ.get("PRINTMYBRICKS_TIMEOUT", "600"))
+SMOOTH_LEVELS = int(os.environ.get("PRINTMYBRICKS_SMOOTH_LEVELS", "3"))
+
+
+def _step_worker(conn, part_path, out, name):
+    """The STEP solid (and its STL) for a part, in a child process: the CAD kernel is
+    the slow part, so it's only made when asked for."""
+    try:
+        shape, info = build_shape(part_path, LIB)
+        write_step(shape, out, os.path.splitext(name)[0])
+        write_stl(shape, os.path.splitext(out)[0] + ".stl")
+        conn.send({"ok": True, "info": info, "mesh": preview_mesh(shape)})
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        conn.send({"ok": False, "error": str(e)})
+    finally:
+        conn.close()
+
+
+def _worker(conn, part_path, out, name, mirror=True, step=False):
+    """Runs in a child process, so a crash or hang in the CAD kernel can't take
+    the web server down with it. Without step only the meshes are made (fast)."""
+    t0 = time.time()
+    try:
+        shape = None
+        if step:
+            shape, info = build_shape(part_path, LIB)
+            write_step(shape, out, os.path.splitext(name)[0])
+            write_stl(shape, os.path.splitext(out)[0] + ".stl")
+        else:
+            plain = flatten(LIB, part_path)
+            info = {"part": os.path.basename(part_path), "title": plain.title, "missing": sorted(plain.missing), "notes": []}
+        info["step"] = step
+        flat = hires_flatten(LIB, part_path)
+        cage = cage_mesh(flat)
+        info["obj"] = write_obj(flat, os.path.splitext(out)[0] + ".obj", os.path.splitext(name)[0], cage)
+        # the USD for Blender is made when it's downloaded (a few seconds that most conversions don't need)
+        info["smooth"], smooth = write_smooth(flat, os.path.splitext(out)[0], os.path.splitext(name)[0],
+                                              SMOOTH_LEVELS, mirror)
+        from .credits import write_credits
+        write_credits(name, flatten(LIB, part_path).files | flat.files,
+                      os.path.splitext(out)[0] + ".credits.txt",
+                      ["smooth STL", "smooth OBJ", "OBJ", "USD", "STEP", "STL", "smooth STEP"])
+        info["seconds"] = round(time.time() - t0, 1)
+        original = original_mesh(part_path)
+        info["ldraw_triangles"] = len(original["position"]) // 9 if original else 0
+        conn.send({"ok": True, "info": info, "mesh": preview_mesh(shape) if shape is not None else None, "original": original,
+                   "smooth": smooth})
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        conn.send({"ok": False, "error": str(e)})
+    finally:
+        conn.close()
+
+
+def original_mesh(part_path):
+    """The part exactly as LDraw describes it (triangles and quads), in the same
+    mm / Z-up frame as the STEP output, for the side-by-side preview."""
+    flat = flatten(LIB, part_path)
+    tris = []
+    for poly in flat.polygons:
+        p = poly.pts
+        for k in range(1, len(p) - 1):
+            tris.append((p[0], p[k], p[k + 1]))
+    if not tris:
+        return None
+    V = np.array(tris, dtype=float)                       # (n, 3, 3) in LDU, Y down
+    V = np.stack([V[..., 0], V[..., 2], -V[..., 1]], axis=-1) * LDU_MM   # -> mm, Z up
+    n = np.cross(V[:, 1] - V[:, 0], V[:, 2] - V[:, 0])
+    n /= np.linalg.norm(n, axis=1)[:, None] + 1e-12
+    return {"position": np.round(V.reshape(-1, 3), 3).ravel().tolist(),
+            "normal": np.round(np.repeat(n, 3, axis=0), 3).ravel().tolist()}
+
+
+def run_step(rid):
+    """STEP solid for an earlier mesh-only conversion (made on request: it can take a while)."""
+    import multiprocessing as mp
+    entry, part_path = _results.get(rid), _parts.get(rid)
+    if not entry or not part_path:
+        raise RuntimeError("result expired, convert again")
+    out, name = entry[0], entry[1]
+    log(f"STEP for {name} ...")
+    t0 = time.time()
+    with _convert_lock:
+        ctx = mp.get_context("fork")
+        parent, child = ctx.Pipe(duplex=False)
+        proc = ctx.Process(target=_step_worker, args=(child, part_path, out, name), daemon=True)
+        proc.start()
+        child.close()
+        msg = None
+        if parent.poll(TIMEOUT):
+            try:
+                msg = parent.recv()
+            except EOFError:
+                msg = None
+        proc.join(5)
+        if proc.is_alive():
+            proc.kill()
+            proc.join()
+    if msg is None:
+        raise RuntimeError(f"the STEP took longer than {TIMEOUT // 60} minutes or crashed on this part")
+    if not msg["ok"]:
+        raise RuntimeError(msg["error"])
+    info = msg["info"]
+    log(f"  STEP {name}: done in {time.time() - t0:.1f} s, {info.get('faces')} faces, valid={info.get('valid')}")
+    return {"info": info, "mesh": msg["mesh"], "download": f"/api/download/{rid}",
+            "download_stl": f"/api/download/{rid}?format=stl"}
+
+
+def run_conversion(part_path, download_name, mirror=True, step=False):
+    import multiprocessing as mp
+    rid = uuid.uuid4().hex
+    out = os.path.join(WORK, rid + ".step")
+    log(f"Converting {download_name} ...")
+    t0 = time.time()
+    with _convert_lock:
+        ctx = mp.get_context("fork")
+        parent, child = ctx.Pipe(duplex=False)
+        proc = ctx.Process(target=_worker, args=(child, part_path, out, download_name, mirror, step), daemon=True)
+        proc.start()
+        child.close()
+        msg = None
+        if parent.poll(TIMEOUT):
+            try:
+                msg = parent.recv()
+            except EOFError:
+                msg = None
+        proc.join(5)
+        if proc.is_alive():
+            proc.kill()
+            proc.join()
+            log(f"  {download_name}: gave up after {TIMEOUT} s")
+            raise RuntimeError(f"took longer than {TIMEOUT // 60} minutes and was stopped. "
+                               "This part is too complex for the converter right now.")
+        if msg is None:
+            code = proc.exitcode
+            log(f"  {download_name}: converter process died (exit code {code})")
+            if code == -9:
+                raise RuntimeError("the converter ran out of memory on this part. Give Podman "
+                                   "more memory (podman machine set --memory 4096) and try again.")
+            raise RuntimeError(f"the CAD kernel crashed on this part (exit code {code}). "
+                               "This part's geometry triggers a bug; please report the part number.")
+    if not msg["ok"]:
+        log(f"  {download_name}: failed: {msg['error']}")
+        raise RuntimeError(msg["error"])
+    info = msg["info"]
+    log(f"  {download_name}: done in {time.time() - t0:.1f} s" + (f", {info.get('faces')} faces, "
+        f"valid={info.get('valid')}" if step else " (meshes only, no STEP)"))
+    _results[rid] = (out, download_name, time.time())
+    _parts[rid] = part_path
+    _cleanup()
+    return {"id": rid, "download": f"/api/download/{rid}", "download_stl": f"/api/download/{rid}?format=stl",
+            "download_obj": f"/api/download/{rid}?format=obj",
+            "download_smooth_stl": f"/api/download/{rid}?format=smooth_stl",
+            "download_smooth_obj": f"/api/download/{rid}?format=smooth_obj",
+            "download_usd": f"/api/download/{rid}?format=usd",
+            "download_credits": f"/api/download/{rid}?format=credits",
+            "filename": download_name,
+            "info": info, "mesh": msg["mesh"], "original": msg.get("original"), "smooth": msg.get("smooth")}
+
+
+def _curved_worker(conn, part_path, out, name, mirror=True):
+    try:
+        from .curved import curved_shape
+        shape, info = curved_shape(hires_flatten(LIB, part_path), None, symmetry=mirror)
+        write_step(shape, out, name)
+        info["size_kb"] = os.path.getsize(out) // 1024
+        conn.send({"ok": True, "info": info, "mesh": preview_mesh(shape)})
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        conn.send({"ok": False, "error": str(e)})
+    finally:
+        conn.close()
+
+
+def run_curved(rid, mirror=True):
+    """Curved smooth STEP for an earlier conversion (made on request: it takes a while)."""
+    import multiprocessing as mp
+    entry, part_path = _results.get(rid), _parts.get(rid)
+    if not entry or not part_path:
+        raise RuntimeError("result expired, convert again")
+    out = os.path.splitext(entry[0])[0] + "-curved.step"
+    name = os.path.splitext(entry[1])[0]
+    log(f"Curved STEP for {entry[1]} ...")
+    t0 = time.time()
+    with _convert_lock:
+        ctx = mp.get_context("fork")
+        parent, child = ctx.Pipe(duplex=False)
+        proc = ctx.Process(target=_curved_worker, args=(child, part_path, out, name, mirror), daemon=True)
+        proc.start()
+        child.close()
+        msg = parent.recv() if parent.poll(TIMEOUT) else None
+        proc.join(5)
+        if proc.is_alive():
+            proc.kill()
+            proc.join()
+    if msg is None:
+        raise RuntimeError("the curved STEP took too long or crashed on this part")
+    if not msg["ok"]:
+        raise RuntimeError(msg["error"])
+    info = msg["info"]
+    log(f"  curved {entry[1]}: done in {time.time() - t0:.1f} s, {info['faces']} faces, valid={info['valid']}")
+    return {"info": info, "mesh": msg.get("mesh"), "download": f"/api/download/{rid}?format=curved"}
+
+
+LOG_LINES = []          # last lines of this process's log, for the troubleshooting report (Review tab)
+
+
+def log(msg):
+    line = time.strftime("%H:%M:%S ") + msg
+    print(line, flush=True)
+    LOG_LINES.append(line)
+    del LOG_LINES[:-300]
+
+
+def _cleanup(max_age=3600):
+    now = time.time()
+    for rid, (path, _, t) in list(_results.items()):
+        if now - t > max_age:
+            _results.pop(rid, None)
+            _parts.pop(rid, None)
+            for p in [path] + [os.path.splitext(path)[0] + e for e in (".stl", ".obj", "-smooth.stl", "-smooth.obj", ".usda", "-curved.step", ".credits.txt")]:
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+    import shutil
+    for mid, m in list(_models.items()):
+        if now - m[3] > 3 * max_age:
+            _models.pop(mid, None)
+    for jid, job in list(_jobs.items()):
+        if job["state"] in ("done", "error") and now - job["created"] > 3 * max_age:
+            _jobs.pop(jid, None)
+            if job.get("out"):
+                shutil.rmtree(job["out"], ignore_errors=True)
+
+
+# ------------------------------------------------------------------ whole models
+_models = {}     # id -> (model file path, Model, name, created)
+_jobs = {}       # id -> status dict
+WORKERS = int(os.environ.get("PRINTMYBRICKS_WORKERS", "0")) or None   # None: number of CPUs (max 8)
+
+
+def load_model_upload(filename, content, data_b64=None):
+    from .assembly import load_model, parts_list, load_colours, problems, write_parts_xlsx
+    name = os.path.basename((filename or "model.ldr").replace("\\", "/"))
+    if not SAFE_NAME.match(name):
+        # keep the extension (it says .zmbx or .ldr) and the readable part of the name:
+        # Mecabricks names often have quotes, e.g. My "Car" model.zmbx
+        stem, ext = os.path.splitext(name)
+        stem = re.sub(r"[^\w\-. ]+", "_", stem).strip(" ._")[:60] or "model"
+        ext = ext.lower() if re.fullmatch(r"\.[a-z0-9]{1,5}", ext.lower()) else ".ldr"
+        name = stem + ext
+    d = tempfile.mkdtemp(dir=WORK)
+    meca = info = None
+    if name.lower().endswith((".zmbx", ".mbx")):
+        # Mecabricks: match its parts with the LDraw library, then go on with the .mpd
+        from . import mecabricks
+        import base64
+        res = mecabricks.convert_file(LIB, data=base64.b64decode(data_b64 or ""))
+        name = os.path.splitext(name)[0] + ".mpd"
+        content = res.mpd(os.path.splitext(name)[0])
+        info = res.info()
+        meca = {**res.summary(), "report": [r for r in res.report if r["kind"] == "mesh"
+                                            or r.get("how") not in (None, "same number", "same number, renamed in LDraw")],
+                "text": mecabricks.report_text(res)}
+        log(f"Mecabricks {filename}: " + mecabricks.report_text(res).splitlines()[0])
+    path = os.path.join(d, name)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+    model = load_model(LIB, path, content)
+    if not model.instances:
+        raise RuntimeError("no parts found in this file" + (
+            f" (missing: {', '.join(sorted(model.missing)[:20])})" if model.missing else ""))
+    model.source_info = info
+    mid = uuid.uuid4().hex
+    _models[mid] = (path, model, os.path.splitext(name)[0], time.time())
+    colours = load_colours(LIB)
+    rows = parts_list(model, colours)
+    xlsx_name = os.path.splitext(name)[0] + "-parts.xlsx"
+    write_parts_xlsx(os.path.join(d, xlsx_name), model, colours)
+    log(f"Model {name}: {len(model.instances)} parts, {len({i.path for i in model.instances})} different")
+    return {"id": mid, "title": model.title, "name": os.path.splitext(name)[0], "parts": rows,
+            "instances": len(model.instances), "unique": len({i.path for i in model.instances}),
+            "colours": len({i.color for i in model.instances}),
+            "missing": sorted(model.missing), "warnings": model.warnings, "mecabricks": meca,
+            "problems": problems(model, colours),
+            "source_url": f"/api/model/source/{mid}/{name}" if meca else None,
+            "xlsx_url": f"/api/model/source/{mid}/{xlsx_name}"}
+
+
+def _run_model_job(jid, mid, plate, gap, clearance, shape, split):
+    from .assembly import export
+    job = _jobs[jid]
+    path, model, name, _ = _models[mid]
+
+    def progress(done, total, cur):
+        job.update(done=done, total=total, current=cur)
+    try:
+        with _convert_lock:
+            job["state"] = "converting"
+            cache = os.path.join(DATA if os.path.ismount(DATA) else WORK, "meshes")
+            out = os.path.join(WORK, "model-" + jid)
+            res = export(LIB, model, out, plate, gap, clearance, shape, cache, WORKERS, progress, name,
+                         split)
+        for f in res["files"]:
+            f["url"] = f"/api/model/file/{jid}/{f['file']}"
+        res["zip_url"] = f"/api/model/file/{jid}/{res['zip']}"
+        job.update(state="done", result=res, out=out)
+        log(f"  model {name}: {len(res['files'])} files in {res['seconds']} s")
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        job.update(state="error", error=str(e))
+        log(f"  model {name}: failed: {e}")
+
+
+def start_model_job(body):
+    mid = str(body.get("id", ""))
+    if mid not in _models:
+        raise RuntimeError("model expired, open it again")
+    plate = tuple(float(body.get(k, 256)) for k in ("plate_x", "plate_y", "plate_z"))
+    if min(plate) < 10:
+        raise RuntimeError("the build plate must be at least 10 mm in each direction")
+    gap = max(0.5, float(body.get("gap", 3)))
+    clearance = (float(body.get("stud", 0) or 0), float(body.get("hole", 0) or 0))
+    if max(abs(clearance[0]), abs(clearance[1])) > 1:
+        raise RuntimeError("clearance above 1 mm is not sensible; use tenths of a mm, e.g. 0.1")
+    _cleanup()
+    jid = uuid.uuid4().hex
+    _jobs[jid] = {"state": "queued", "done": 0, "total": 0, "current": None, "created": time.time()}
+    from .assembly import SHAPES
+    shape = body.get("shape") if body.get("shape") in SHAPES else "mesh"
+    threading.Thread(target=_run_model_job, args=(jid, mid, plate, gap, clearance, shape,
+                                                  body.get("split", True) is not False), daemon=True).start()
+    return {"job": jid}
+
+
+# ------------------------------------------------------------------ http
+SAFE_NAME = re.compile(r"^[\w\-. ]{1,80}$")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "PrintMyBricks"
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("%s %s\n" % (self.log_date_time_string(), fmt % args))
+
+    def _json(self, obj, status=200):
+        data = json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        if url.path in ("/", "/index.html"):
+            with open(os.path.join(HERE, "static", "index.html"), "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        elif url.path == "/printmybricks_import.py":          # the Blender add-on
+            with open(os.path.join(HERE, "static", "printmybricks_import.py"), "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/x-python")
+            self.send_header("Content-Disposition", 'attachment; filename="printmybricks_import.py"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        elif url.path.startswith("/vendor/") and url.path.endswith(".js"):
+            path = os.path.join(HERE, "static", "vendor", os.path.basename(url.path))
+            if not os.path.isfile(path):
+                return self._json({"error": "not found"}, 404)
+            with open(path, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript")
+            self.send_header("Cache-Control", "max-age=86400")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        elif url.path in ("/model", "/model.html", "/report", "/review", "/review/"):
+            # /report: mark problems on parts and make a report for an AI (/review is an old name for it).
+            page = "model.html" if url.path.startswith("/model") else "report.html"
+            with open(os.path.join(HERE, "static", page), "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        elif url.path.startswith("/api/model/job/"):
+            job = _jobs.get(url.path.rsplit("/", 1)[-1])
+            if not job:
+                return self._json({"error": "unknown job"}, 404)
+            self._json({k: v for k, v in job.items() if k != "out"})
+        elif url.path.startswith("/api/model/source/"):
+            # the .mpd made from a Mecabricks model, to open in LeoCAD, Studio or Blender
+            parts = url.path.split("/")
+            # (and the parts list as Excel)
+            m = _models.get(parts[4]) if len(parts) >= 6 else None
+            want = urllib.parse.unquote(parts[-1]) if m else ""
+            fpath = m[0] if m and want == os.path.basename(m[0]) else (
+                os.path.join(os.path.dirname(m[0]), os.path.basename(want))
+                if m and want.endswith("-parts.xlsx") else None)
+            if not fpath or not os.path.isfile(fpath):
+                return self._json({"error": "model expired, open it again"}, 404)
+            with open(fpath, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                             if fpath.endswith(".xlsx") else "text/plain; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="{os.path.basename(fpath)}"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        elif url.path.startswith("/api/model/file/"):
+            parts = url.path.split("/")
+            job = _jobs.get(parts[-2]) if len(parts) >= 6 else None
+            fn = os.path.basename(parts[-1])
+            path = os.path.join(job["out"], fn) if job and job.get("out") else None
+            if not path or not os.path.isfile(path):
+                return self._json({"error": "file expired, export again"}, 404)
+            if os.path.splitext(fn)[1] == ".3mf":
+                # a part file never goes out on its own: always zipped with the LDraw credits
+                credits = next((f["file"] for f in job.get("result", {}).get("files", [])
+                                if f["file"].endswith(".credits.txt")), None)
+                return self._send_zip(path, fn, credits and os.path.join(job["out"], credits))
+            with open(path, "rb") as f:
+                data = f.read()
+            ctype = {".zip": "application/zip", ".csv": "text/csv",
+                     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}.get(
+                os.path.splitext(fn)[1], "text/plain; charset=utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Disposition", f'attachment; filename="{fn}"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        elif url.path == "/api/log":
+            self._json({"lines": LOG_LINES[-150:]})
+        elif url.path == "/api/library":
+            self._json(library_status())
+        elif url.path == "/api/search":
+            q = parse_qs(url.query).get("q", [""])[0]
+            self._json({"ready": INDEX.ready, "count": len(INDEX.items),
+                        "results": INDEX.search(q)})
+        elif url.path.startswith("/api/download/"):
+            rid = url.path.rsplit("/", 1)[-1]
+            entry = _results.get(rid)
+            if not entry:
+                return self._json({"error": "result expired, convert again"}, 404)
+            path, name, _ = entry
+            ext = parse_qs(url.query).get("format", ["step"])[0]
+            # format -> (content type, file suffix)
+            types = {"step": ("application/step", ".step"), "stl": ("model/stl", ".stl"),
+                     "obj": ("model/obj", ".obj"), "smooth_stl": ("model/stl", "-smooth.stl"),
+                     "smooth_obj": ("model/obj", "-smooth.obj"), "usd": ("model/vnd.usda", ".usda"),
+                     "curved": ("application/step", "-curved.step"),
+                     "credits": ("text/plain; charset=utf-8", ".credits.txt")}
+            if ext not in types:
+                return self._json({"error": "unknown format"}, 400)
+            ctype, suffix = types[ext]
+            if ext != "step":
+                path = os.path.splitext(path)[0] + suffix
+            if ext == "usd" and not os.path.isfile(path) and _parts.get(rid):
+                try:
+                    write_usd(blender_cage(hires_flatten(LIB, _parts[rid])), path, os.path.splitext(name)[0])
+                except Exception as e:
+                    return self._json({"error": f"USD failed: {e}"}, 500)
+            if not os.path.isfile(path):
+                return self._json({"error": "not made for this conversion, or expired: convert again"}, 404)
+            if ext != "credits":
+                # every part file comes in a zip together with the LDraw credits (CC BY 4.0)
+                return self._send_zip(path, os.path.splitext(name)[0] + suffix,
+                                      os.path.splitext(entry[0])[0] + ".credits.txt",
+                                      os.path.splitext(name)[0] + ".credits.txt")
+            with open(path, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Disposition",
+                             f'attachment; filename="{os.path.splitext(name)[0]}{suffix}"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        else:
+            self._json({"error": "not found"}, 404)
+
+    do_HEAD = do_GET
+
+    def _send_zip(self, path, arcname, credits_path, credits_name=None):
+        """Send `path` as arcname inside a zip, with the credits file next to it."""
+        if not credits_path or not os.path.isfile(credits_path):
+            return self._json({"error": "credits file missing for this conversion: convert again"}, 404)
+        buf = io.BytesIO()
+        # 3MF is already a zip: storing it again is as small and much quicker
+        method = zipfile.ZIP_STORED if arcname.endswith(".3mf") else zipfile.ZIP_DEFLATED
+        with zipfile.ZipFile(buf, "w", method) as z:
+            z.write(path, arcname)
+            z.write(credits_path, credits_name or os.path.basename(credits_path))
+        data = buf.getvalue()
+        stem, ext = os.path.splitext(arcname)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Disposition", f'attachment; filename="{stem}-{ext[1:]}.zip"')
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        url = urlparse(self.path)
+        if url.path == "/api/library/update":
+            started = start_update()
+            return self._json({"started": started, **library_status()})
+        length = int(self.headers.get("Content-Length", 0))
+        if url.path == "/api/step":
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+                return self._json(run_step(str(body.get("id", ""))))
+            except Exception as e:
+                return self._json({"error": f"STEP failed: {e}"}, 500)
+        if url.path == "/api/curved":
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+                return self._json(run_curved(str(body.get("id", "")), body.get("mirror", True) is not False))
+            except Exception as e:
+                return self._json({"error": f"Curved STEP failed: {e}"}, 500)
+        if url.path in ("/api/model/load", "/api/model/export"):
+            if length > 80 * 1024 * 1024:       # Mecabricks files carry meshes: can be big
+                return self._json({"error": "file too large"}, 413)
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+                if url.path == "/api/model/export":
+                    return self._json(start_model_job(body))
+                return self._json(load_model_upload(body.get("filename"), body.get("content") or "",
+                                                    body.get("data_b64")))
+            except Exception as e:
+                return self._json({"error": str(e)}, 400)
+        if url.path != "/api/convert":
+            return self._json({"error": "not found"}, 404)
+        if length > 20 * 1024 * 1024:
+            return self._json({"error": "file too large"}, 413)
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except ValueError:
+            return self._json({"error": "bad request"}, 400)
+        mirror = body.get("mirror", True) is not False
+        step = body.get("step") is True
+        try:
+            if body.get("content") is not None:          # uploaded file
+                name = os.path.basename(body.get("filename") or "upload.dat")
+                if not SAFE_NAME.match(name):
+                    name = "upload.dat"
+                d = tempfile.mkdtemp(dir=WORK)
+                path = os.path.join(d, name)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(body["content"])
+                result = run_conversion(path, name, mirror, step)
+            else:                                          # library part
+                part = (body.get("part") or "").strip()
+                if not part or not SAFE_NAME.match(part):
+                    return self._json({"error": "enter a part number, e.g. 3001"}, 400)
+                if not part.lower().endswith((".dat", ".ldr")):
+                    part += ".dat"
+                if LIB.find(part) is None:
+                    return self._json({"error": f"{part} not found in the LDraw library"}, 404)
+                result = run_conversion(part, part, mirror, step)
+        except Exception as e:  # report conversion problems to the page
+            return self._json({"error": f"Conversion failed: {e}"}, 500)
+        self._json(result)
+
+
+class DualStackServer(ThreadingHTTPServer):
+    """Listens on IPv6 and IPv4 at once. With Podman's default networking a browser
+    asking for http://localhost may arrive over IPv6 (::1), which an IPv4-only
+    server never sees, while http://127.0.0.1 works."""
+    address_family = socket.AF_INET6
+
+    def server_bind(self):
+        try:
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        except (AttributeError, OSError):
+            pass
+        super().server_bind()
+
+
+def main():
+    host = os.environ.get("HOST", "")
+    port = int(os.environ.get("PORT", "8080"))
+    try:
+        httpd = DualStackServer((host or "::", port), Handler)
+    except OSError:   # no IPv6 available: IPv4 only
+        httpd = ThreadingHTTPServer((host or "0.0.0.0", port), Handler)
+    print(f"PrintMyBricks is starting on http://localhost:{port} "
+          f"(library: {LIB.roots or 'download only'}). Indexing parts, please wait for 'Ready'...",
+          flush=True)
+    httpd.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

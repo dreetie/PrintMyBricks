@@ -1,0 +1,4 @@
+out/
+previews/
+**/__pycache__
+*.egg-info

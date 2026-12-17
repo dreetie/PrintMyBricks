@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrintMyBricks - models</title>
+<style>
+  :root {
+    --bg: #f4f4f1; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e2e2dc;
+    --accent: #c4281c; --accent-ink: #ffffff; --ok: #237a3b; --warn: #a15c00; --err: #b3261e; --view: #eceae4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --panel: #201f1d; --ink: #ecebe6; --muted: #a3a29b; --line: #34332f;
+            --accent: #e0483a; --view: #2a2926; --ok: #5cc27a; --warn: #e3a64a; --err: #f07167; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { display: flex; flex-direction: column; height: 100vh; margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 18px 24px; border-bottom: 1px solid var(--line); display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; }
+  header span { color: var(--muted); font-size: 13px; }
+  header a { margin-left: auto; color: var(--ink); font-size: 14px; }
+  main { display: grid; grid-template-columns: 400px 1fr; flex: 1; min-height: 0; }
+  aside { overflow-y: auto; padding: 20px 24px; border-right: 1px solid var(--line); background: var(--panel); }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+  section + section { margin-top: 24px; }
+  .drop { display: block; border: 1.5px dashed var(--line); border-radius: 10px; padding: 18px; text-align: center; color: var(--muted); cursor: pointer; }
+  .drop.over { border-color: var(--accent); color: var(--ink); }
+  .hint { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  .probs { font-size: 13px; margin-top: 8px; color: var(--ink); }
+  .probs.ok { color: var(--ok); } .probs table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+  .probs td { padding: 3px 4px; border-top: 1px solid var(--line); vertical-align: top; }
+  .tag { display: inline-block; font-size: 11px; padding: 0 5px; border-radius: 3px; white-space: nowrap;
+    background: rgba(128,128,128,.18); }
+  tr.bad .tag, .tag.bad { background: #c0392b; color: #fff; } tr.chk .tag, .tag.chk { background: #d9a400; color: #000; }
+  .meca { font-size: 13px; } .meca > div, .meca details { margin-top: 6px; } .meca .warn { color: var(--warn); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td { padding: 3px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .sw { display: inline-block; width: 11px; height: 11px; border-radius: 3px; border: 1px solid rgba(0,0,0,.25); vertical-align: -1px; margin-right: 5px; }
+  .tablewrap { max-height: 260px; overflow: auto; margin-top: 8px; }
+  label.row { display: grid; grid-template-columns: 1fr 120px; align-items: center; gap: 8px; font-size: 14px; margin-top: 6px; }
+  input[type=number], select { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; }
+  .plate { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-top: 8px; cursor: pointer; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 8px; border: 0;
+         background: var(--accent); color: var(--accent-ink); font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; }
+  .btn.secondary { background: transparent; color: var(--ink); border: 1px solid var(--line); font-weight: 500; padding: 6px 10px; font-size: 14px; }
+  .btn:disabled { opacity: .4; pointer-events: none; }
+  .status { margin-top: 10px; font-size: 14px; min-height: 20px; }
+  .status.err { color: var(--err); } .status.ok { color: var(--ok); } .status.warn { color: var(--warn); }
+  ul.files { list-style: none; padding: 0; margin: 8px 0 0; }
+  ul.files li { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 14px; }
+  ul.files a { color: var(--ink); }
+  .view { position: relative; background: var(--view); }
+  .canvas { position: absolute; inset: 0; }
+  .viewbar { position: absolute; left: 12px; top: 10px; display: flex; gap: 8px; align-items: center; }
+  .viewbar select { width: auto; }
+  .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); text-align: center; padding: 20px; }
+  .spinner { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%;
+             display: inline-block; animation: spin .8s linear infinite; vertical-align: -3px; margin-right: 6px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (max-width: 760px) { body { height: auto; } main { grid-template-columns: 1fr; } .view { min-height: 360px; } }
+  .tabs { display: flex; gap: 2px; padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .tabs a { padding: 10px 16px; margin-bottom: -1px; color: var(--muted); text-decoration: none; font: 600 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+            border-bottom: 2px solid transparent; }
+  .tabs a:hover { color: var(--ink); }
+  .tabs a[aria-current=page] { color: var(--ink); border-bottom-color: var(--accent); }
+  .busy { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px;
+          background: color-mix(in srgb, var(--view) 70%, transparent); backdrop-filter: blur(2px); }
+  .busy > div { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px 28px;
+                text-align: center; min-width: 260px; max-width: 420px; box-shadow: 0 6px 24px rgba(0,0,0,.12); }
+  .busy .ring { width: 36px; height: 36px; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%;
+                margin: 0 auto 12px; animation: spin .8s linear infinite; }
+  .busy b { display: block; font-size: 15px; }
+  .busy .bar2 { height: 6px; border-radius: 3px; background: var(--line); margin-top: 12px; overflow: hidden; }
+  .busy .bar2 i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s; }
+  .tip { position: absolute; z-index: 4; pointer-events: none; background: var(--panel); color: var(--ink); border: 1px solid var(--line);
+         border-radius: 8px; padding: 6px 10px; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,.15); max-width: 320px; }
+  .tip small { color: var(--muted); }
+  /* slim scrollbars that follow the light/dark theme */
+  :root { color-scheme: light dark; }
+  * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+</style>
+</head>
+<body>
+<nav class="tabs" aria-label="Sections"><a href="/">Single parts</a><a href="/model" aria-current="page">Models</a><a href="/report">Report problems</a><span style="order:99;margin-left:auto;align-self:center;padding:6px 0;font:12px/1.3 system-ui,sans-serif;color:var(--muted)" title="This is an independent project for personal use, not for selling copies of parts.">Unofficial tool for LEGO&reg;-compatible parts. LEGO&reg; is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this project.</span></nav>
+<header><h1>Model to 3D print</h1>
+  <span>Open a whole LDraw model, get a 3MF per colour laid out on your build plate.</span></header>
+<main>
+  <aside>
+    <section>
+      <h2>1. Open a model</h2>
+      <label id="drop" class="drop">Drop an LDraw model (.ldr, .mpd) or a Mecabricks model (.zmbx) here, or click to browse
+        <input id="file" type="file" accept=".ldr,.mpd,.dat,.zmbx,.mbx" hidden></label>
+      <div id="loadStatus" class="status"></div>
+      <div id="summary" class="hint" hidden></div>
+      <div class="tablewrap"><table id="parts"></table></div>
+    </section>
+    <section>
+      <h2>2. Printer</h2>
+      <label class="row">Build plate <select id="preset">
+        <option value="256,256,256">Bambu X1 / P1 / A1 (256)</option>
+        <option value="180,180,180">Bambu A1 mini (180)</option>
+        <option value="250,210,220">Prusa MK4 / MK3</option>
+        <option value="180,180,180">Prusa MINI (180)</option>
+        <option value="220,220,250">Creality Ender 3</option>
+        <option value="270,270,270">Snapmaker U1 (270)</option>
+        <option value="custom">Other size…</option></select></label>
+      <div class="plate"><input id="px" type="number" min="10" value="256" title="width X, mm">
+        <input id="py" type="number" min="10" value="256" title="depth Y, mm">
+        <input id="pz" type="number" min="10" value="256" title="height Z, mm"></div>
+      <div class="hint">Width × depth × height in mm. Parts are laid out studs up; a colour that doesn't fit gets more plates.</div>
+      <label class="row">Space between parts (mm) <input id="gap" type="number" min="0.5" step="0.5" value="3"></label>
+      <label class="row">Plates <select id="split">
+        <option value="1">Split into plates (a file per plate)</option>
+        <option value="0">One file per colour, arrange in slicer</option></select></label>
+      <div class="hint">One file per colour: open it in Orca Slicer, Bambu Studio or Snapmaker Orca and press Arrange; the slicer adds plates as needed.</div>
+      <label class="row">Shape <select id="shape">
+        <option value="mesh">Fast mesh (recommended)</option>
+        <option value="auto">Auto: smooth only curved parts</option>
+        <option value="solid">STEP solid (exact, slow)</option>
+        <option value="smooth">Smooth every part (slow, big files)</option></select></label>
+      <div class="hint">Fast mesh: LDraw's own shape with fine circles, closed for printing, well under a second per part.
+        Auto: parts meant to be round (boilers, round bricks, curved slopes, helmets, pins) are smoothed,
+        straight bricks and plates stay fast meshes. STEP solid: true cylinders, but seconds to minutes per part.
+        Smooth: every part rounded.</div>
+    </section>
+    <section>
+      <h2>3. Fit (optional)</h2>
+      <div class="hint">Start with your slicer: <i>X-Y hole compensation</i> and <i>X-Y contour compensation</i> (Bambu/Orca),
+        <i>XY size compensation</i> (Prusa), and elephant foot compensation. Use these only if studs and holes still need a different fit;
+        they change the round connections only (studs, Technic pins and holes, tubes, bars), nothing else.</div>
+      <label class="row">Studs, pins, tubes thinner by (mm, diameter) <input id="stud" type="number" step="0.05" value="0"></label>
+      <label class="row">Pin holes, tube insides wider by (mm, diameter) <input id="hole" type="number" step="0.05" value="0"></label>
+      <div class="hint">Good first try if needed: 0.1 and 0.2. Print one 2×2 brick and one Technic brick to test.</div>
+    </section>
+    <section>
+      <h2>4. Export</h2>
+      <button id="go" class="btn" type="button" disabled>Make 3MF files</button>
+      <div id="status" class="status hint">Open a model first.</div>
+      <ul id="files" class="files"></ul>
+      <p id="filesHint" class="hint" hidden>Each 3MF downloads as a zip with the credits file (authors of the LDraw parts, CC BY 4.0) next to it. Keep them together when you share the files.</p>
+      <div id="problems" class="hint"></div>
+    </section>
+  </aside>
+  <div class="view">
+    <div id="canvas" class="canvas"></div>
+    <div class="viewbar" hidden id="viewbar"><select id="viewSel"></select></div>
+    <div id="partTip" class="tip" hidden></div>
+    <div id="busy" class="busy" hidden><div><div class="ring"></div><b id="busyTitle"></b>
+      <div id="busyText" class="hint"></div><div id="busyBar" class="bar2" hidden><i></i></div></div></div>
+    <div id="empty" class="empty">After the export, the model and each plate appear here.</div>
+  </div>
+</main>
+
+<script>
+  // keep settings saved under the project's old name (one-time copy, old keys are left alone)
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i);
+    if (k.startsWith("ldraw2step.")) { const n = "printmybricks." + k.slice(11);
+      if (localStorage.getItem(n) === null) localStorage.setItem(n, localStorage.getItem(k)); } } } catch (e) {}
+</script>
+<script>
+  const local = { "three": "/vendor/three.module.js", "orbit": "/vendor/OrbitControls.js" };
+  const cdn = { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "orbit": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js" };
+  const useLocal = (() => { const x = new XMLHttpRequest(); x.open("HEAD", local.three, false);
+                            try { x.send(); return x.status === 200; } catch (e) { return false; } })();
+  const m = useLocal ? local : cdn;
+  const s = document.createElement("script"); s.type = "importmap";
+  s.textContent = JSON.stringify({ imports: { "three": m.three, "three-orbit": m.orbit } });
+  document.currentScript.after(s);
+</script>
+<script type="module">
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function status(el, html, cls) { el.className = "status " + (cls || ""); el.innerHTML = html; }
+let model = null;
+
+// ---------- open a model
+const drop = $("drop");
+$("file").addEventListener("change", e => e.target.files[0] && openFile(e.target.files[0]));
+drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); e.dataTransfer.files[0] && openFile(e.dataTransfer.files[0]); });
+async function openFile(file) {
+  const meca = /\.(zmbx|mbx)$/i.test(file.name);
+  status($("loadStatus"), `<span class="spinner"></span>Reading ${esc(file.name)}…` +
+    (meca ? "<br>Mecabricks: comparing every part with the LDraw library, this can take a minute." : ""));
+  $("go").disabled = true;
+  busyShow(`Reading ${file.name}…`, meca ? "Comparing every part with the LDraw library, this can take a minute" : "Making the parts list");
+  try {
+    const body = { filename: file.name };
+    if (meca) body.data_b64 = await toBase64(file); else body.content = await file.text();
+    const res = await fetch("/api/model/load", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body) });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || res.statusText);
+    model = r;
+    showParts(r);
+    $("go").disabled = false;
+    status($("status"), "Ready to export.", "hint");
+  } catch (e) { lastExport = { model: file.name }; remember({ error: "Opening failed: " + e.message }); status($("loadStatus"), esc(e.message), "err"); }
+  finally { busyHide(); }
+}
+function toBase64(file) {
+  return new Promise((ok, fail) => {
+    const rd = new FileReader();
+    rd.onload = () => ok(String(rd.result).split(",", 2)[1] || "");
+    rd.onerror = () => fail(rd.error);
+    rd.readAsDataURL(file);
+  });
+}
+function mecaHtml(m, url) {
+  let h = `<div class="meca"><div class="hint"><b>Mecabricks:</b> ${m.ldraw_parts} of ${m.different} different parts found in the LDraw library`;
+  h += m.mesh_parts ? `, ${m.mesh_parts} kept Mecabricks' own mesh (${m.mesh_instances} placed).` : ".";
+  if (url) h += ` <a href="${url}">Download as LDraw (.mpd)</a>`;
+  return h + "</div></div>";
+}
+const KIND_CLASS = { "Not found": "bad", "Mecabricks mesh": "bad", "Unknown colour": "bad",
+  "Shape differs": "chk", "Other number": "chk", "Unofficial part": "chk", "Note": "chk" };
+function problemsHtml(list, xlsx) {
+  // everything that was not found or needs a look, worst first, as a small table
+  const link = xlsx ? ` <a href="${xlsx}">Download parts list (Excel)</a>` : "";
+  if (!list.length) return `<div class="probs ok">✓ Every part found in the LDraw library.${link}</div>`;
+  const row = p => `<tr class="${KIND_CLASS[p.kind] || "chk"}"><td><span class="tag">${esc(p.kind)}</span></td>` +
+    `<td><b>${esc(p.part || p.mecabricks || "")}</b>${p.part && p.mecabricks ? ` <small>(Mecabricks ${esc(p.mecabricks)})</small>` : ""}` +
+    `${p.count ? ` ×${p.count}` : ""}<br><small>${esc(p.details)}${p.todo ? ". " + esc(p.todo) : ""}</small></td></tr>`;
+  const worst = list.filter(p => KIND_CLASS[p.kind] === "bad"), check = list.filter(p => KIND_CLASS[p.kind] !== "bad");
+  let h = `<div class="probs"><b>${worst.length ? worst.length + " not found / problem" + (worst.length > 1 ? "s" : "") : "Nothing missing"}` +
+    `${check.length ? ", " + check.length + " to check" : ""}</b>${link}`;
+  if (worst.length) h += "<table>" + worst.map(row).join("") + "</table>";
+  if (check.length) h += `<details${worst.length ? "" : " open"}><summary>${check.length} to check (other number, unofficial part, shape differs)</summary>` +
+    "<table>" + check.map(row).join("") + "</table></details>";
+  return h + "</div>";
+}
+function showParts(r) {
+  const notes = [...r.warnings];
+  if (r.missing.length) notes.push("Not found in the library: " + r.missing.join(", "));
+  status($("loadStatus"), esc(r.title || r.name) + (notes.length ? "<br>" + notes.map(esc).join("<br>") : "") +
+    (r.mecabricks ? mecaHtml(r.mecabricks, r.source_url) : "") + problemsHtml(r.problems || [], r.xlsx_url),
+    notes.length ? "warn" : "ok");
+  $("summary").hidden = false;
+  $("summary").textContent = `${r.instances} parts, ${r.unique} different shapes (each is converted once), ${r.colours} colours.`;
+  $("parts").innerHTML = r.parts.map(p => `<tr><td class="n">${p.count}×</td><td><b>${esc(p.part)}</b> ${esc(p.title)}` +
+    (p.source && p.source !== "LDraw" ? ` <span class="tag ${p.source.startsWith("Mecabricks") ? "bad" : "chk"}">${esc(p.source.replace(" (not in LDraw)", ""))}</span>` : "") +
+    (p.mecabricks && p.mecabricks !== p.part ? ` <small title="${esc(p.note || "")}">Mecabricks ${esc(p.mecabricks)}</small>` : "") + `</td>` +
+    `<td><span class="sw" style="background:${p.rgb}"></span>${esc(p.color_name)}</td></tr>`).join("");
+}
+
+// ---------- settings
+$("preset").addEventListener("change", () => {
+  const v = $("preset").value;
+  if (v === "custom") return $("px").focus();
+  const [x, y, z] = v.split(","); $("px").value = x; $("py").value = y; $("pz").value = z;
+});
+
+// ---------- loading overlay on the 3D view
+let busyTimer = null, busyStart = 0, busyNote = "";
+function busyShow(title, note, frac) {
+  if (!busyTimer) { busyStart = Date.now(); busyTimer = setInterval(busyTick, 1000); }
+  $("busy").hidden = false; $("busyTitle").textContent = title; busyNote = note || "";
+  $("busyBar").hidden = frac == null;
+  if (frac != null) $("busyBar").firstElementChild.style.width = Math.round(frac * 100) + "%";
+  busyTick();
+}
+function busyTick() { const s = Math.round((Date.now() - busyStart) / 1000); $("busyText").textContent = busyNote + (s >= 2 ? ` · ${s} s` : ""); }
+function busyHide() { clearInterval(busyTimer); busyTimer = null; $("busy").hidden = true; }
+// ---------- export
+$("go").onclick = async () => {
+  if (!model) return;
+  $("go").disabled = true; $("files").innerHTML = ""; $("problems").textContent = "";
+  status($("status"), `<span class="spinner"></span>Starting…`);
+  busyShow("Exporting the model…", "Starting");
+  try {
+    const res = await fetch("/api/model/export", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: model.id, plate_x: +$("px").value, plate_y: +$("py").value, plate_z: +$("pz").value,
+        gap: +$("gap").value, stud: +$("stud").value, hole: +$("hole").value, shape: $("shape").value, split: $("split").value === "1" }) });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || res.statusText);
+    lastExport = { model: model.name || model.filename || "", options: JSON.parse(JSON.stringify({ plate: [+$("px").value, +$("py").value, +$("pz").value],
+      gap: +$("gap").value, stud: +$("stud").value, hole: +$("hole").value, shape: $("shape").value, split: $("split").value === "1" })) };
+    poll(r.job);
+  } catch (e) { busyHide(); status($("status"), esc(e.message), "err"); $("go").disabled = false; }
+};
+async function poll(job, fails = 0) {
+  let j;
+  try { j = await fetch("/api/model/job/" + job).then(r => r.json()); }
+  catch (e) {
+    // a busy converter can be slow to answer: only give up after about half a minute
+    if (fails < 10) { setTimeout(() => poll(job, fails + 1), 3000); return; }
+    busyHide(); status($("status"), "Lost the connection to the converter. Is the Podman container still running?", "err"); $("go").disabled = false; return;
+  }
+  if (j.state === "done") { busyHide(); return done(j.result); }
+  if (j.state === "error") { busyHide(); remember({ error: j.error }); status($("status"), "Export failed: " + esc(j.error), "err"); $("go").disabled = false; return; }
+  const slow = / \d{2,} s/.test(j.current || "");
+  status($("status"), `<span class="spinner"></span>` + (j.total ? `Converting parts ${j.done} of ${j.total}` + (j.current ? `<br><small>Busy with: ${esc(j.current)}</small>` : "") +
+    (slow ? `<br><small>Big parts (e.g. large plates) can take a minute. A part still busy after 4 minutes gets LDraw's mesh as it is, so the export always finishes.</small>` : "")
+    : "Waiting for the converter…"));
+  if (j.total) busyShow(`Converting parts: ${j.done} of ${j.total}`, (j.current ? "Busy with: " + j.current : "Each different part is converted once") +
+    (slow ? ". Big parts can take a minute; after 4 minutes a part gets LDraw's mesh as it is" : ""), j.done / j.total);
+  else busyShow("Exporting the model…", "Waiting for the converter");
+  setTimeout(() => poll(job), 1000);
+}
+// The Review tab builds a troubleshooting report from the last export (kept in this browser only).
+let lastExport = {};
+function remember(entry) {
+  try { localStorage.setItem("printmybricks.lastModel", JSON.stringify({ when: new Date().toISOString(), ...lastExport, ...entry })); } catch (e) {}
+}
+function done(r) {
+  $("go").disabled = false;
+  remember({ seconds: r.seconds, instances: r.instances, unique_parts: r.unique_parts, clearance: r.clearance,
+             files: r.files.map(f => f.file), problems: r.problems, notes: r.notes });
+  const c = r.clearance, fit = c.pins || c.holes ? ` Fit: ${c.pins} studs/pins/tubes thinner, ${c.holes} holes wider` + (c.skipped ? `, ${c.skipped} left as they are (they can't change without tearing the part)` : "") + "." : "";
+  status($("status"), `Done in ${r.seconds} s: ${r.instances} parts from ${r.unique_parts} conversions.` + esc(fit), r.problems.length ? "warn" : "ok");
+  $("files").innerHTML = `<li><a class="btn" href="${r.zip_url}" download>Download all (zip)</a></li>` +
+    r.files.map(f => `<li>${f.rgb ? `<span class="sw" style="background:${f.rgb}"></span>` : ""}<a href="${f.url}" download>${esc(f.file)}${f.file.endsWith(".3mf") ? " (zip)" : ""}</a>` +
+      (f.parts && f.rgb ? ` <span class="hint">${f.parts} parts</span>` : "") + `</li>`).join("");
+  $("filesHint").hidden = false;
+  $("problems").innerHTML = r.problems.concat(r.notes).map(esc).join("<br>") + (r.preview && r.preview.simplified ?
+    (r.problems.length || r.notes.length ? "<br>" : "") + `<span class="hint">The 3D view shows ${r.preview.simplified} big part(s) simplified, ` +
+    "so it stays quick; edges can look rough there. The 3MF files have the full shapes.</span>" : "");
+  viewer.then(v => v && v.load(r.preview, [+$("px").value, +$("py").value]));
+}
+
+// ---------- preview
+const viewer = (async () => {
+  try {
+    const THREE = await import("three");
+    const { OrbitControls } = await import("three-orbit");
+    const host = $("canvas");
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(window.devicePixelRatio);
+    host.appendChild(renderer.domElement);
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 20000);
+    camera.up.set(0, 0, 1);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x777777, 1.6));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(1, -1.5, 2); scene.add(sun);
+    const resize = () => { const w = host.clientWidth, h = host.clientHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); };
+    new ResizeObserver(resize).observe(host); resize();
+    renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+    let group = null, data = null, geoms = {}, plateSize = [256, 256];
+    function geom(id) {
+      if (!geoms[id]) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.Float32BufferAttribute(data.meshes[id].position, 3));
+        g.setIndex(data.meshes[id].index);
+        g.computeVertexNormals(); g.computeBoundingSphere();
+        geoms[id] = g;
+      }
+      return geoms[id];
+    }
+    function show(items, rgbAll, plate) {
+      unhover();
+      if (group) scene.remove(group);
+      group = new THREE.Group();
+      const mats = {};
+      for (const it of items) {
+        const rgb = it.rgb || rgbAll || "#999999";
+        mats[rgb] ||= new THREE.MeshStandardMaterial({ color: rgb, roughness: .5, metalness: 0, flatShading: true });
+        const mesh = new THREE.Mesh(geom(it.mesh), mats[rgb]);
+        mesh.userData.part = it.mesh;
+        const m = it.m;
+        mesh.matrixAutoUpdate = false;
+        mesh.matrix.set(m[0][0], m[0][1], m[0][2], m[0][3], m[1][0], m[1][1], m[1][2], m[1][3], m[2][0], m[2][1], m[2][2], m[2][3], 0, 0, 0, 1);
+        group.add(mesh);
+      }
+      if (plate) {
+        const [w, d] = plateSize;
+        const pts = [[0, 0], [w, 0], [w, d], [0, d], [0, 0]].map(([x, y]) => new THREE.Vector3(x, y, 0));
+        group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x888888 })));
+      }
+      scene.add(group);
+      const box = new THREE.Box3().setFromObject(group), sphere = box.getBoundingSphere(new THREE.Sphere());
+      controls.target.copy(sphere.center);
+      camera.position.copy(sphere.center).add(new THREE.Vector3(1, -1.4, 1).normalize().multiplyScalar(sphere.radius * 3.2));
+      camera.near = sphere.radius / 100; camera.far = sphere.radius * 100; camera.updateProjectionMatrix();
+      $("empty").hidden = true;
+    }
+    // ---- hover shows the part number, click copies it (one raycast per frame, only on mouse move)
+    const tip = $("partTip"), ray = new THREE.Raycaster(), el = renderer.domElement;
+    let hovered = null, hoverMat = null, down = null, pending = null, copiedAt = 0;
+    function partOf(mesh) { const p = data && data.parts && data.parts[mesh.userData.part]; return p || [mesh.userData.part, ""]; }
+    function unhover() {
+      if (hovered) { hovered.material = hovered.userData.mat; hovered = null; }
+      if (hoverMat) { hoverMat.dispose(); hoverMat = null; }
+      tip.hidden = true; el.style.cursor = "";
+    }
+    function pick(x, y) {
+      if (!group) return null;
+      const r = el.getBoundingClientRect();
+      ray.setFromCamera(new THREE.Vector2((x - r.left) / r.width * 2 - 1, -(y - r.top) / r.height * 2 + 1), camera);
+      const h = ray.intersectObjects(group.children.filter(o => o.isMesh), false)[0];
+      return h ? h.object : null;
+    }
+    function hover(x, y) {
+      const obj = down ? null : pick(x, y);
+      if (obj !== hovered) {
+        unhover();
+        if (obj) {
+          hovered = obj; obj.userData.mat = obj.material;
+          hoverMat = obj.material.clone(); hoverMat.emissive = new THREE.Color(0x553300);
+          obj.material = hoverMat; el.style.cursor = "copy";
+        }
+      }
+      if (!hovered) return;
+      const [num, title] = partOf(hovered), r = el.parentElement.getBoundingClientRect();
+      tip.hidden = false;
+      if (Date.now() - copiedAt > 1200) tip.innerHTML = `<b>${esc(num)}</b> ${esc(title)}<br><small>click to copy the part number</small>`;
+      tip.style.left = (x - r.left + 14) + "px"; tip.style.top = (y - r.top + 14) + "px";
+    }
+    el.addEventListener("pointermove", e => {
+      if (pending) return;
+      pending = requestAnimationFrame(() => { pending = null; hover(e.clientX, e.clientY); });
+    });
+    el.addEventListener("pointerleave", unhover);
+    el.addEventListener("pointerdown", e => { down = { x: e.clientX, y: e.clientY }; unhover(); });
+    el.addEventListener("pointerup", async e => {
+      const d = down; down = null;
+      if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return;   // that was a drag
+      const obj = pick(e.clientX, e.clientY);
+      if (!obj) return;
+      const [num] = partOf(obj);
+      let ok = true;
+      try { await navigator.clipboard.writeText(num); } catch (err) { ok = false; }
+      hover(e.clientX, e.clientY);
+      copiedAt = Date.now();
+      tip.innerHTML = ok ? `Copied <b>${esc(num)}</b>` : `<b>${esc(num)}</b> (copy not allowed here, select it from the parts list)`;
+    });
+    $("viewSel").onchange = () => {
+      const v = $("viewSel").value;
+      if (v === "model") show(data.model, null, false);
+      else { const p = data.plates[+v]; show(p.items, p.rgb, true); }
+    };
+    return {
+      load(preview, plate) {
+        for (const g of Object.values(geoms)) g.dispose();
+        geoms = {}; data = preview; plateSize = plate;
+        $("viewSel").innerHTML = `<option value="model">Whole model</option>` +
+          preview.plates.map((p, i) => `<option value="${i}">${esc(p.label)}</option>`).join("");
+        $("viewbar").hidden = false;
+        show(data.model, null, false);
+      }
+    };
+  } catch (e) {
+    $("empty").textContent = "Preview unavailable in this browser. Export and downloads still work.";
+    return null;
+  }
+})();
+</script>
+</body>
+</html>
