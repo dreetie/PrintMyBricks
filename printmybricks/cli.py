@@ -89,13 +89,14 @@ def write_stl(shape, path, tolerance=0.01):
 
 def build_shape(part, lib, clearance=None):
     """Convert one part; returns (shape in mm Z-up, info dict).
-    clearance: (stud_mm, hole_mm) print clearance for round connections (clearance.py)."""
+    clearance: print fit (clearance.py): a dict of per-feature clearances in mm plus
+    "scale", or the old (stud_mm, hole_mm) pair."""
     t0 = time.time()
     flat = flatten(lib, part)
     fit = None
-    if clearance and any(clearance):
-        from .clearance import apply_clearance
-        fit = apply_clearance(flat, *clearance)
+    from .clearance import apply_fit, is_active
+    if is_active(clearance):
+        fit = apply_fit(flat, clearance)
     if not flat.polygons:
         raise RuntimeError("no geometry found" + (
             f" (missing files: {', '.join(sorted(flat.missing))})" if flat.missing else ""))
@@ -129,6 +130,13 @@ def build_shape(part, lib, clearance=None):
     if best is None:
         raise RuntimeError("no geometry produced")
     score, shape, info = best
+    if flat.print_scale != 1.0:
+        from .clearance import scale_shape
+        shape = scale_shape(shape, flat.print_scale)
+        for k in ("volume_mm3", "expected_volume_mm3"):
+            if info.get(k) is not None:
+                info[k] = round(info[k] * flat.print_scale ** 3, 2)
+        info["scale"] = flat.print_scale
     info = {"part": os.path.basename(part), "title": flat.title, **info,
             "missing": sorted(flat.missing), "seconds": round(time.time() - t0, 1)}
     if fit is not None:
@@ -198,14 +206,11 @@ def main(argv=None):
     ap.add_argument("--no-mirror", dest="mirror", action="store_false",
                     help="don't make symmetric parts exactly symmetric in the smooth STL/OBJ and the "
                          "curved STEP (by default one half is made and mirrored)")
-    ap.add_argument("--stud-clearance", type=float, default=0.0, metavar="MM",
-                    help="For 3D printing: make studs, pins and tubes this much thinner "
-                         "(diameter, mm). Try your slicer's XY/hole compensation first")
-    ap.add_argument("--hole-clearance", type=float, default=0.0, metavar="MM",
-                    help="For 3D printing: make pin holes and tube insides this much wider "
-                         "(diameter, mm)")
+    from .clearance import add_cli_args, from_cli_args
+    add_cli_args(ap)
     ap.add_argument("--cache", default=os.path.expanduser("~/.cache/printmybricks"))
     a = ap.parse_args(argv)
+    fit = from_cli_args(a)
     if any(p.lower().endswith((".ldr", ".mpd")) for p in a.parts):
         print("For whole models (.ldr/.mpd) use: python -m printmybricks.assembly MODEL (experimental)",
               file=sys.stderr)
@@ -218,7 +223,7 @@ def main(argv=None):
         out = os.path.join(a.out, os.path.splitext(os.path.basename(p))[0] + ".step")
         try:
             convert(p, out, lib, stl=a.stl, obj=a.obj, smooth=a.smooth, usd=a.usd, curved=a.curved,
-                    mirror=a.mirror, clearance=(a.stud_clearance, a.hole_clearance))
+                    mirror=a.mirror, clearance=fit)
         except Exception as e:
             ok = False
             print(f"{p}: FAILED {e}", file=sys.stderr)

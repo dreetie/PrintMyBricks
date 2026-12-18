@@ -81,6 +81,7 @@ class Model:
         self.submodels = set()
         self.warnings = []
         self.source_info = None  # Mecabricks import: where each part came from (mecabricks.py)
+        self.credit = {}         # the model's own author and licence (credits.model_header)
 
 
 def _split_mpd(text):
@@ -126,6 +127,8 @@ def load_model(lib, path, text=None):
     model = Model()
     embedded, main = _split_mpd(text)
     lines = embedded[main] if main else text.splitlines()
+    from .credits import model_header
+    model.credit = model_header(lines)
     for line in lines[:5]:
         if line.startswith("0 ") and not model.title:
             model.title = line[2:].strip()
@@ -471,7 +474,7 @@ def make_part_mesh(lib, path, clearance=(0.0, 0.0), shape_kind="mesh"):
         tris = closed_triangles(flat)
         if len(tris):
             V = np.concatenate([np.asarray(t, float) for t in tris]) @ TO_CAD.T * LDU_MM
-            V, T = weld(V, np.arange(len(V)).reshape(-1, 3))
+            V, T = weld(V * flat.print_scale, np.arange(len(V)).reshape(-1, 3))
             return V, T, {**info, "clearance": getattr(flat, "clearance", None),
                           "files": sorted(flat.files), "missing": sorted(flat.missing)}
         shape_kind = "solid"            # could not close it: try the CAD build
@@ -484,7 +487,7 @@ def make_part_mesh(lib, path, clearance=(0.0, 0.0), shape_kind="mesh"):
         V, T, _ = mirror_smooth(V, T, cage[0])
         info["clearance"] = getattr(flat, "clearance", None)
         info["files"] = sorted(flat.files)
-        return _to_mm_zup(V), np.asarray(T), info
+        return _to_mm_zup(V) * flat.print_scale, np.asarray(T), info
     from .cli import build_shape
     from .parser import flatten
     shape, binfo = build_shape(path, lib, clearance)
@@ -495,14 +498,23 @@ def make_part_mesh(lib, path, clearance=(0.0, 0.0), shape_kind="mesh"):
     return V, T, info
 
 
+def _fit_key(clearance):
+    """The fit as a short list for the cache key; no fit gives the same key as before."""
+    from .clearance import normalize, KEYS, is_active
+    if not is_active(clearance):
+        return [0.0, 0.0]
+    f = normalize(clearance)
+    return [round(f[k], 3) for k in KEYS] + [round(f["scale"], 4)]
+
+
 def cache_key(path, clearance, shape_kind):
     st = os.stat(path)
     raw = json.dumps([CACHE_VERSION, os.path.abspath(path), st.st_size, int(st.st_mtime),
-                      [round(float(x), 3) for x in clearance], shape_kind])
+                      _fit_key(clearance), shape_kind])
     return hashlib.sha1(raw.encode()).hexdigest()[:20]
 
 
-def _closed_fallback(lib, path, close=True):
+def _closed_fallback(lib, path, close=True, clearance=None):
     """LDraw's own triangles, closed (solidify.py), when the CAD conversion fails.
     close=False: as they are (fast; for a part whose conversion ran out of time)."""
     from .parser import flatten
@@ -515,7 +527,9 @@ def _closed_fallback(lib, path, close=True):
                 for p in flat.polygons for k in range(1, len(p.pts) - 1)]
     if not len(tris):
         raise RuntimeError("no geometry")
+    from .clearance import normalize
     V = np.concatenate([np.asarray(t, float) for t in tris]) @ TO_CAD.T * LDU_MM
+    V = V * normalize(clearance)["scale"]       # no clearance on this path, only the scale
     T = np.arange(len(V)).reshape(-1, 3)
     V, T = weld(V, T)
     return V, T, {"valid": False, "notes": ["CAD conversion failed; LDraw mesh used"],
@@ -532,7 +546,7 @@ def _mesh_worker(conn, lib, path, clearance, shape_kind, out):
         try:
             V, T, info = make_part_mesh(lib, path, clearance, shape_kind)
         except Exception as e:
-            V, T, info = _closed_fallback(lib, path)
+            V, T, info = _closed_fallback(lib, path, clearance=clearance)
             info["notes"].append(str(e)[:200])
         np.savez_compressed(out, V=V.astype(np.float32), T=T.astype(np.int32))
         with open(out + ".json", "w") as f:
@@ -611,7 +625,7 @@ def convert_parts(lib, paths, cache_dir, clearance=(0.0, 0.0), shape_kind="mesh"
                 try:   # last resort, in this process: LDraw's own mesh, closed (not after a
                     # time-out: closing is what was slow, so then the mesh as it is)
                     slow = "longer than" in msg.get("error", "")
-                    V, T, info = _closed_fallback(lib, p, close=not slow)
+                    V, T, info = _closed_fallback(lib, p, close=not slow, clearance=clearance)
                     if slow:
                         info["notes"] = [f"took longer than {timeout} s, so LDraw's mesh is used as it "
                                          "is (may have small gaps; the slicer usually repairs them)"]
@@ -694,7 +708,7 @@ def _xml(s):
             .replace('"', "&quot;"))
 
 
-def write_3mf(path, objects, items, title=""):
+def write_3mf(path, objects, items, title="", credit=""):
     """objects: {oid: (name, V mm, T, '#RRGGBB' or None)}; items: [(oid, R 3x3, t 3)]
     (point' = R @ point + t). Each object's mesh is stored once and placed by build items."""
     colours = sorted({o[3] for o in objects.values() if o[3]})
@@ -722,7 +736,9 @@ def write_3mf(path, objects, items, title=""):
               '<metadata name="Application">PrintMyBricks</metadata>\n'
               '<metadata name="Designer">LDraw.org parts library authors</metadata>\n'
               '<metadata name="Copyright">LDraw parts library (ldraw.org), CC BY 4.0</metadata>\n'
-              f'<metadata name="LicenseTerms">{_xml(ATTRIBUTION)}</metadata>\n<resources>\n')
+              f'<metadata name="LicenseTerms">{_xml(ATTRIBUTION)}</metadata>\n'
+              + (f'<metadata name="Description">{_xml(credit)}</metadata>\n' if credit else "")
+              + '<resources>\n')
             if colours:
                 w('<basematerials id="1">\n')
                 for c in colours:
@@ -820,17 +836,74 @@ def preview_mesh(V, T, max_tris):
     return V, T
 
 
+QUICK_PREVIEW_TRIS = 600_000   # quick preview right after opening a model
+
+
+def quick_preview(lib, model, colours=None):
+    """The whole model for the page's 3D view right after opening it, before any
+    conversion: every part as LDraw's own triangles (16-segment circles, nothing
+    closed or smoothed), so it takes seconds, not minutes. Same layout as the export's
+    preview data, without plates. Printed parts keep their print colours."""
+    from .parser import flatten
+    t0 = time.time()
+    colours = colours or load_colours(lib)
+    meshes, parts, model_items = {}, {}, []
+    ids = {}                       # part path -> [(mesh id, fixed colour code or None)]
+    for path in sorted({inst.path for inst in model.instances}):
+        try:
+            flat = flatten(lib, path)
+        except Exception:
+            continue
+        by_col = {}
+        for poly in flat.polygons:
+            if len(poly.pts) < 3:
+                continue
+            col = None if poly.color in (16, 24) else poly.color
+            pts = by_col.setdefault(col, [])
+            for k in range(1, len(poly.pts) - 1):
+                pts.extend((poly.pts[0], poly.pts[k], poly.pts[k + 1]))
+        num = re.sub(r"^[0-9a-f]{16}-", "", os.path.splitext(os.path.basename(path))[0])
+        ids[path] = []
+        for col, pts in by_col.items():
+            V = np.asarray(pts, float) @ TO_CAD.T * LDU_MM
+            V, T = weld(V, np.arange(len(V)).reshape(-1, 3))
+            mid = f"q{len(meshes)}"
+            meshes[mid] = (V, T)
+            parts[mid] = [num, part_title(path)]
+            ids[path].append((mid, col))
+    # same triangle budget rule as the export preview: by surface area
+    areas = {m: max(_area(V, T), 1e-6) for m, (V, T) in meshes.items()}
+    total = sum(areas.values()) or 1.0
+    out, simplified = {}, 0
+    for m, (V, T) in meshes.items():
+        PV, PT = preview_mesh(V, T, max(2000, int(QUICK_PREVIEW_TRIS * areas[m] / total)))
+        simplified += len(PT) < len(T)
+        out[m] = {"position": np.round(PV, 2).ravel().tolist(), "index": np.asarray(PT).ravel().tolist()}
+    for inst in model.instances:
+        R = TO_CAD @ inst.M @ FROM_CAD
+        tvec = TO_CAD @ inst.t * LDU_MM
+        mat = np.round(np.c_[R, tvec], 4).tolist()
+        for mid, col in ids.get(inst.path, []):
+            model_items.append({"mesh": mid, "rgb": colour_info(colours, inst.color if col is None else col)[1],
+                                "m": mat})
+    return {"meshes": out, "model": model_items, "plates": [], "parts": parts, "quick": True,
+            "simplified": simplified, "seconds": round(time.time() - t0, 1)}
+
+
 def export(lib, model, out_dir, plate=(256.0, 256.0, 256.0), gap=3.0, clearance=(0.0, 0.0),
            shape_kind="mesh", cache_dir=None, workers=None, progress=None, name="model",
            split_plates=True):
     """Convert a loaded Model and write the 3MF files into out_dir. Returns a summary
     dict with the files written, per-colour plates, problems and the preview data."""
-    from .credits import write_credits
+    from .credits import write_credits, model_attribution
     t0 = time.time()
+    credit = model_attribution(model.credit)
     colours = load_colours(lib)
     os.makedirs(out_dir, exist_ok=True)
     cache_dir = cache_dir or os.path.join(os.path.expanduser("~/.cache/printmybricks"), "meshes")
     paths = sorted({inst.path for inst in model.instances})
+    from .clearance import normalize
+    scale = normalize(clearance)["scale"]       # parts are scaled; so are their places
     meshes = convert_parts(lib, paths, cache_dir, clearance, shape_kind, workers, progress=progress)
     if progress:
         progress(len(paths), len(paths), "writing the 3MF files (big for smooth parts)")
@@ -908,7 +981,7 @@ def export(lib, model, out_dir, plate=(256.0, 256.0, 256.0), gap=3.0, clearance=
                 pl_items.append({"mesh": oid, "m": np.round(np.c_[R, tvec], 4).tolist()})
             suffix = f"-plate{pi + 1}of{len(plates)}" if len(plates) > 1 else ""
             fn = f"{base}-{_safe_name(cname)}{suffix}.3mf"
-            write_3mf(os.path.join(out_dir, fn), objects, build, f"{model.title or name} - {cname}")
+            write_3mf(os.path.join(out_dir, fn), objects, build, f"{model.title or name} - {cname}", credit)
             files.append({"file": fn, "color": code, "color_name": cname, "rgb": rgb,
                           "plate": pi + 1, "plates": len(plates), "parts": len(placed)})
             preview["plates"].append({"file": fn, "rgb": rgb, "items": pl_items,
@@ -924,7 +997,7 @@ def export(lib, model, out_dir, plate=(256.0, 256.0, 256.0), gap=3.0, clearance=
         oid = (inst.path, inst.color)
         # instance transform in the CAD frame: C M C^-1, translation C t (mm)
         R = TO_CAD @ inst.M @ FROM_CAD
-        tvec = TO_CAD @ inst.t * LDU_MM
+        tvec = TO_CAD @ inst.t * LDU_MM * scale
         if np.linalg.det(R) < 0:      # mirrored placement: bake it into its own mesh
             oid = (inst.path, inst.color, "mirror", len(objects))
             V, T = (R @ V.T).T, T[:, [0, 2, 1]]
@@ -940,7 +1013,7 @@ def export(lib, model, out_dir, plate=(256.0, 256.0, 256.0), gap=3.0, clearance=
         build = [(o, R, t - np.array([0, 0, lo])) for o, R, t in build]
         fn = f"{base}-all-colours.3mf"
         write_3mf(os.path.join(out_dir, fn), {o: v for o, v in objects.items()}, build,
-                  model.title or name)
+                  model.title or name, credit)
         files.append({"file": fn, "color": None, "color_name": "Whole model (as built, coloured)",
                       "rgb": None, "plate": 1, "plates": 1, "parts": len(build)})
     rows = parts_list(model, colours)
@@ -956,8 +1029,9 @@ def export(lib, model, out_dir, plate=(256.0, 256.0, 256.0), gap=3.0, clearance=
     used = set()
     for p, (_, _, info) in meshes.items():
         used.update(info.get("files") or [])
-    write_credits(name, used, os.path.join(out_dir, f"{base}.credits.txt"), ["3MF"])
-    files.append({"file": f"{base}.credits.txt", "color": None, "color_name": "Credits (LDraw authors)"})
+    write_credits(name, used, os.path.join(out_dir, f"{base}.credits.txt"), ["3MF"], model.credit)
+    files.append({"file": f"{base}.credits.txt", "color": None,
+                  "color_name": "Credits (model and LDraw authors)" if credit else "Credits (LDraw authors)"})
     zip_name = f"{base}-3mf.zip"
     with zipfile.ZipFile(os.path.join(out_dir, zip_name), "w", zipfile.ZIP_DEFLATED) as z:
         for f in files:
@@ -967,7 +1041,7 @@ def export(lib, model, out_dir, plate=(256.0, 256.0, 256.0), gap=3.0, clearance=
             "unique_parts": len(paths), "instances": len(model.instances),
             "clearance": {"pins": sum(f.get("pins", 0) for f in fit),
                           "holes": sum(f.get("holes", 0) for f in fit),
-                          "skipped": sum(f.get("skipped", 0) for f in fit)},
+                          "skipped": sum(f.get("skipped", 0) for f in fit), "scale": scale},
             "preview": preview, "seconds": round(time.time() - t0, 1)}
 
 
@@ -995,11 +1069,8 @@ def main(argv=None):
     ap.add_argument("--plate", type=_size, default=(256.0, 256.0, 256.0), metavar="WxDxH",
                     help="build plate size in mm (default 256x256x256)")
     ap.add_argument("--gap", type=float, default=3.0, help="space between parts on the plate, mm (default 3)")
-    ap.add_argument("--stud-clearance", type=float, default=0.0, metavar="MM",
-                    help="make studs, pins and tubes this much thinner (diameter, mm); try 0.1")
-    ap.add_argument("--hole-clearance", type=float, default=0.0, metavar="MM",
-                    help="make pin holes and the inside of tubes and hollow studs this much wider "
-                         "(diameter, mm); try 0.2")
+    from .clearance import add_cli_args, from_cli_args, is_active
+    add_cli_args(ap)
     ap.add_argument("--shape", choices=SHAPES, default="mesh",
                     help="mesh (default, fast): LDraw's mesh with fine circles, closed; auto: smooth only "
                          "the curved parts (round bricks, curved slopes, helmets), mesh for the rest; "
@@ -1012,6 +1083,7 @@ def main(argv=None):
                     help="parts converted at the same time (default: number of CPUs, at most 8)")
     ap.add_argument("--list", action="store_true", help="only print the parts list")
     a = ap.parse_args(argv)
+    fit = from_cli_args(a)
     roots = a.library or [r for r in os.environ.get("LDRAWDIR", "").split(os.pathsep) if r]
     lib = Library(roots, a.cache, a.download or os.environ.get("LDRAW_DOWNLOAD") == "1")
     if a.model.lower().endswith((".zmbx", ".mbx")):
@@ -1043,7 +1115,7 @@ def main(argv=None):
     def progress(done, total, cur):
         print(f"\r  converting parts {done}/{total} {cur or '':<30}", end="", file=sys.stderr, flush=True)
     name = os.path.splitext(os.path.basename(a.model))[0]
-    res = export(lib, model, a.out, a.plate, a.gap, (a.stud_clearance, a.hole_clearance),
+    res = export(lib, model, a.out, a.plate, a.gap, fit,
                  "smooth" if a.smooth else a.shape, os.path.join(a.cache, "meshes"), a.workers,
                  progress, name, not a.one_file)
     print(file=sys.stderr)
@@ -1052,8 +1124,8 @@ def main(argv=None):
     for p in res["problems"]:
         print("  problem: " + p, file=sys.stderr)
     c = res["clearance"]
-    if any(a_ for a_ in (a.stud_clearance, a.hole_clearance)):
-        print(f"  clearance: {c['pins']} studs/pins/tubes thinner, {c['holes']} holes wider"
+    if is_active(fit):
+        print(f"  clearance: {c['pins']} studs/pins/tubes/axles thinner, {c['holes']} holes wider"
               + (f", {c['skipped']} left as they are (they can't move without tearing the part)"
                  if c["skipped"] else ""))
     print(f"  done in {res['seconds']} s")

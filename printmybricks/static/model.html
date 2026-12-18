@@ -27,6 +27,14 @@
   section + section { margin-top: 24px; }
   .drop { display: block; border: 1.5px dashed var(--line); border-radius: 10px; padding: 18px; text-align: center; color: var(--muted); cursor: pointer; }
   .drop.over { border-color: var(--accent); color: var(--ink); }
+  input[type=search] { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; box-sizing: border-box; }
+  .omr-list { margin-top: 6px; max-height: 300px; overflow: auto; }
+  .omr-list button { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: center; width: 100%; text-align: left;
+    background: none; border: 0; border-bottom: 1px solid var(--line); padding: 6px 4px; color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; }
+  .omr-list button:hover { background: rgba(128,128,128,.12); }
+  .omr-list img { width: 56px; height: 42px; object-fit: contain; grid-row: span 2; background: #fff; border-radius: 4px; }
+  .omr-list small { color: var(--muted); }
+  .or { text-align: center; color: var(--muted); font-size: 13px; margin: 10px 0; }
   .hint { color: var(--muted); font-size: 13px; margin-top: 6px; }
   .probs { font-size: 13px; margin-top: 8px; color: var(--ink); }
   .probs.ok { color: var(--ok); } .probs table { width: 100%; border-collapse: collapse; margin-top: 4px; }
@@ -43,6 +51,11 @@
   label.row { display: grid; grid-template-columns: 1fr 120px; align-items: center; gap: 8px; font-size: 14px; margin-top: 6px; }
   input[type=number], select { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; }
   .plate { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; }
+  input[type=text] { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; box-sizing: border-box; }
+  label.stack { display: grid; gap: 4px; font-size: 14px; margin-top: 6px; }
+  .printer-save { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 8px; }
+  .printer-own { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-top: 6px; }
+  .linkbtn { background: none; border: 0; padding: 0; color: var(--ink); text-decoration: underline; font: inherit; font-size: 13px; cursor: pointer; }
   .check { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-top: 8px; cursor: pointer; }
   .btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 8px; border: 0;
          background: var(--accent); color: var(--accent-ink); font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; }
@@ -57,6 +70,7 @@
   .canvas { position: absolute; inset: 0; }
   .viewbar { position: absolute; left: 12px; top: 10px; display: flex; gap: 8px; align-items: center; }
   .viewbar select { width: auto; }
+  .viewbar .hint { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; }
   .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); text-align: center; padding: 20px; }
   .spinner { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%;
              display: inline-block; animation: spin .8s linear infinite; vertical-align: -3px; margin-right: 6px; }
@@ -87,15 +101,23 @@
   ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 8px; }
   ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 </style>
+<link rel="stylesheet" href="/theme.css">
+<script src="/theme.js"></script>
 </head>
 <body>
-<nav class="tabs" aria-label="Sections"><a href="/">Single parts</a><a href="/model" aria-current="page">Models</a><a href="/report">Report problems</a><span style="order:99;margin-left:auto;align-self:center;padding:6px 0;font:12px/1.3 system-ui,sans-serif;color:var(--muted)" title="This is an independent project for personal use, not for selling copies of parts.">Unofficial tool for LEGO&reg;-compatible parts. LEGO&reg; is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this project.</span></nav>
+<nav class="tabs" aria-label="Sections"><a href="/">Single parts</a><a href="/model" aria-current="page">Models</a><a href="/fit">Fit</a><a href="/report">Report problems</a><span style="order:99;margin-left:auto;align-self:center;padding:6px 0;font:12px/1.3 system-ui,sans-serif;color:var(--muted)" title="This is an independent project for personal use, not for selling copies of parts.">Unofficial tool for LEGO&reg;-compatible parts. LEGO&reg; is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this project.</span></nav>
 <header><h1>Model to 3D print</h1>
   <span>Open a whole LDraw model, get a 3MF per colour laid out on your build plate.</span></header>
 <main>
   <aside>
     <section>
       <h2>1. Open a model</h2>
+      <input id="omrQ" type="search" placeholder="Find a LEGO set, e.g. 10220 or Ferrari" autocomplete="off"
+        aria-label="Find a set in the LDraw Official Model Repository">
+      <div id="omrNote" class="hint">Searches the LDraw Official Model Repository (OMR) by set number or name.
+        The model is downloaded from ldraw.org when you pick it; its author is credited in every export.</div>
+      <div id="omrList" class="omr-list"></div>
+      <div class="or">or</div>
       <label id="drop" class="drop">Drop an LDraw model (.ldr, .mpd) or a Mecabricks model (.zmbx) here, or click to browse
         <input id="file" type="file" accept=".ldr,.mpd,.dat,.zmbx,.mbx" hidden></label>
       <div id="loadStatus" class="status"></div>
@@ -104,17 +126,18 @@
     </section>
     <section>
       <h2>2. Printer</h2>
-      <label class="row">Build plate <select id="preset">
-        <option value="256,256,256">Bambu X1 / P1 / A1 (256)</option>
-        <option value="180,180,180">Bambu A1 mini (180)</option>
-        <option value="250,210,220">Prusa MK4 / MK3</option>
-        <option value="180,180,180">Prusa MINI (180)</option>
-        <option value="220,220,250">Creality Ender 3</option>
-        <option value="270,270,270">Snapmaker U1 (270)</option>
-        <option value="custom">Other size…</option></select></label>
+      <label class="stack">Printer <select id="preset"></select></label>
       <div class="plate"><input id="px" type="number" min="10" value="256" title="width X, mm">
         <input id="py" type="number" min="10" value="256" title="depth Y, mm">
         <input id="pz" type="number" min="10" value="256" title="height Z, mm"></div>
+      <div class="printer-save" id="printerSave">
+        <input id="printerName" type="text" maxlength="40" placeholder="Name, e.g. My Ender 3 with PETG">
+        <button id="printerAdd" class="btn secondary" type="button">Save as my printer</button>
+      </div>
+      <div class="printer-own" id="printerOwn" hidden>
+        <span class="hint" id="printerOwnNote">Changes to size and fit are saved in this printer automatically.</span>
+        <button id="printerDel" class="linkbtn" type="button">Delete this printer</button>
+      </div>
       <div class="hint">Width × depth × height in mm. Parts are laid out studs up; a colour that doesn't fit gets more plates.</div>
       <label class="row">Space between parts (mm) <input id="gap" type="number" min="0.5" step="0.5" value="3"></label>
       <label class="row">Plates <select id="split">
@@ -132,17 +155,18 @@
         Smooth: every part rounded.</div>
     </section>
     <section>
-      <h2>3. Fit (optional)</h2>
+      <h2>3. Fit and scale (optional)</h2>
       <div class="hint">Start with your slicer: <i>X-Y hole compensation</i> and <i>X-Y contour compensation</i> (Bambu/Orca),
-        <i>XY size compensation</i> (Prusa), and elephant foot compensation. Use these only if studs and holes still need a different fit;
-        they change the round connections only (studs, Technic pins and holes, tubes, bars), nothing else.</div>
-      <label class="row">Studs, pins, tubes thinner by (mm, diameter) <input id="stud" type="number" step="0.05" value="0"></label>
-      <label class="row">Pin holes, tube insides wider by (mm, diameter) <input id="hole" type="number" step="0.05" value="0"></label>
-      <div class="hint">Good first try if needed: 0.1 and 0.2. Print one 2×2 brick and one Technic brick to test.</div>
+        <i>XY size compensation</i> (Prusa), and elephant foot compensation. A fit profile comes on top of that, per kind of
+        connection (studs, tubes, bars, Technic pins, axles and their holes), nothing else. With one of your own printers
+        chosen under 2. Printer, the fit profile you pick here is kept with that printer.</div>
+      <div id="fitPicker" style="margin-top:8px"></div>
     </section>
     <section>
-      <h2>4. Export</h2>
-      <button id="go" class="btn" type="button" disabled>Make 3MF files</button>
+      <h2>4. Convert</h2>
+      <button id="go" class="btn" type="button" disabled>Convert</button>
+      <div class="hint">Turns every part into a closed, printable shape with the printer, shape and fit chosen above,
+        lays the parts out per colour on your build plates and makes the 3MF files to download.</div>
       <div id="status" class="status hint">Open a model first.</div>
       <ul id="files" class="files"></ul>
       <p id="filesHint" class="hint" hidden>Each 3MF downloads as a zip with the credits file (authors of the LDraw parts, CC BY 4.0) next to it. Keep them together when you share the files.</p>
@@ -151,14 +175,16 @@
   </aside>
   <div class="view">
     <div id="canvas" class="canvas"></div>
-    <div class="viewbar" hidden id="viewbar"><select id="viewSel"></select></div>
+    <div class="viewbar" hidden id="viewbar"><select id="viewSel"></select><span id="viewNote" class="hint" hidden></span></div>
     <div id="partTip" class="tip" hidden></div>
     <div id="busy" class="busy" hidden><div><div class="ring"></div><b id="busyTitle"></b>
       <div id="busyText" class="hint"></div><div id="busyBar" class="bar2" hidden><i></i></div></div></div>
-    <div id="empty" class="empty">After the export, the model and each plate appear here.</div>
+    <div id="empty" class="empty">Open a model to see it here.</div>
   </div>
 </main>
 
+<script src="/fit.js"></script>
+<script>PMBFit.mount(document.getElementById("fitPicker"));</script>
 <script>
   // keep settings saved under the project's old name (one-time copy, old keys are left alone)
   try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i);
@@ -188,14 +214,15 @@ $("file").addEventListener("change", e => e.target.files[0] && openFile(e.target
 drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
 drop.addEventListener("dragleave", () => drop.classList.remove("over"));
 drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); e.dataTransfer.files[0] && openFile(e.dataTransfer.files[0]); });
-async function openFile(file) {
+// extra: more fields for /api/model/load, e.g. { omr: {...} } for a set from the OMR search
+async function openFile(file, extra) {
   const meca = /\.(zmbx|mbx)$/i.test(file.name);
   status($("loadStatus"), `<span class="spinner"></span>Reading ${esc(file.name)}…` +
     (meca ? "<br>Mecabricks: comparing every part with the LDraw library, this can take a minute." : ""));
   $("go").disabled = true;
   busyShow(`Reading ${file.name}…`, meca ? "Comparing every part with the LDraw library, this can take a minute" : "Making the parts list");
   try {
-    const body = { filename: file.name };
+    const body = { filename: file.name, ...(extra || {}) };
     if (meca) body.data_b64 = await toBase64(file); else body.content = await file.text();
     const res = await fetch("/api/model/load", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body) });
@@ -204,7 +231,8 @@ async function openFile(file) {
     model = r;
     showParts(r);
     $("go").disabled = false;
-    status($("status"), "Ready to export.", "hint");
+    status($("status"), "Ready. Press Convert to make the print files.", "hint");
+    loadPreview(r.id);
   } catch (e) { lastExport = { model: file.name }; remember({ error: "Opening failed: " + e.message }); status($("loadStatus"), esc(e.message), "err"); }
   finally { busyHide(); }
 }
@@ -239,10 +267,55 @@ function problemsHtml(list, xlsx) {
     "<table>" + check.map(row).join("") + "</table></details>";
   return h + "</div>";
 }
+// ---------- find a set in the LDraw Official Model Repository (downloaded on demand)
+let omrTimer = null, omrSeq = 0;
+$("omrQ").addEventListener("input", () => { clearTimeout(omrTimer); omrTimer = setTimeout(omrSearch, 350); });
+$("omrQ").addEventListener("keydown", e => { if (e.key === "Enter") { clearTimeout(omrTimer); omrSearch(); } });
+async function omrSearch() {
+  const q = $("omrQ").value.trim(), seq = ++omrSeq;
+  if (q.length < 2) { $("omrList").innerHTML = ""; return; }
+  $("omrList").innerHTML = `<div class="hint"><span class="spinner"></span>Searching… (the first search reads the set list from ldraw.org, a few seconds)</div>`;
+  try {
+    const res = await fetch("/api/omr/search?q=" + encodeURIComponent(q));
+    const r = await res.json();
+    if (seq !== omrSeq) return;
+    if (!res.ok) throw new Error(r.error || res.statusText);
+    if (!r.sets.length) {
+      $("omrList").innerHTML = `<div class="hint">No set found for “${esc(q)}” in the OMR. Not every LEGO set has an LDraw model yet;
+        new ones are added by volunteers. You can still open your own .ldr/.mpd file below.</div>`;
+      return;
+    }
+    $("omrList").innerHTML = r.sets.map((s, i) => `<button type="button" data-i="${i}"><b>${esc(s.number)}</b>` +
+      `<span>${esc(s.name)} <small>${esc(s.year)} · ${esc(s.theme)}${s.models > 1 ? ` · ${s.models} models` : ""}</small></span></button>`).join("");
+    $("omrList").querySelectorAll("button").forEach(b => b.onclick = () => omrPick(r.sets[+b.dataset.i]));
+  } catch (e) { if (seq === omrSeq) $("omrList").innerHTML = `<div class="status err">${esc(e.message)}</div>`; }
+}
+async function omrPick(set) {
+  const seq = ++omrSeq;
+  $("omrList").innerHTML = `<div class="hint"><span class="spinner"></span>Looking up ${esc(set.number)} ${esc(set.name)}…</div>`;
+  try {
+    const res = await fetch("/api/omr/set/" + set.id);
+    const r = await res.json();
+    if (seq !== omrSeq) return;
+    if (!res.ok) throw new Error(r.error || res.statusText);
+    if (!r.models.length) throw new Error("This set has no model in the OMR yet.");
+    const open = m => openFile({ name: m.file, text: async () => "" },
+      { omr: { file: m.file, set: set.number, set_name: set.name, title: m.title } });
+    if (r.models.length === 1) { $("omrList").innerHTML = ""; return open(r.models[0]); }
+    // main model and alternate builds: let the user pick one
+    $("omrList").innerHTML = `<div class="hint">${esc(set.number)} ${esc(set.name)} has ${r.models.length} models:</div>` +
+      r.models.map((m, i) => `<button type="button" data-i="${i}"><img src="${esc(m.image)}" alt="" loading="lazy">` +
+        `<b>${esc(m.title)}</b><small>by ${esc(m.author || "unknown")}${m.missing.length ? " · missing " + esc(m.missing.join(", ")) : ""}</small></button>`).join("");
+    $("omrList").querySelectorAll("button").forEach(b => b.onclick = () => { $("omrList").innerHTML = ""; open(r.models[+b.dataset.i]); });
+  } catch (e) { if (seq === omrSeq) $("omrList").innerHTML = `<div class="status err">${esc(e.message)}</div>`; }
+}
 function showParts(r) {
   const notes = [...r.warnings];
   if (r.missing.length) notes.push("Not found in the library: " + r.missing.join(", "));
-  status($("loadStatus"), esc(r.title || r.name) + (notes.length ? "<br>" + notes.map(esc).join("<br>") : "") +
+  const credit = r.credit ? `<div class="hint">LDraw model by ${esc(r.credit.author || "unknown")}` +
+    (r.credit.licence ? ` · ${esc(r.credit.licence)}` : "") +
+    (r.credit.source ? " · from the LDraw.org Official Model Repository" : "") + ". Credited in the export.</div>" : "";
+  status($("loadStatus"), esc(r.title || r.name) + credit + (notes.length ? "<br>" + notes.map(esc).join("<br>") : "") +
     (r.mecabricks ? mecaHtml(r.mecabricks, r.source_url) : "") + problemsHtml(r.problems || [], r.xlsx_url),
     notes.length ? "warn" : "ok");
   $("summary").hidden = false;
@@ -254,11 +327,110 @@ function showParts(r) {
 }
 
 // ---------- settings
-$("preset").addEventListener("change", () => {
-  const v = $("preset").value;
-  if (v === "custom") return $("px").focus();
-  const [x, y, z] = v.split(","); $("px").value = x; $("py").value = y; $("pz").value = z;
+// Printers: built-in build volumes plus the user's own saved printers (this browser only).
+// An own printer also keeps its fit values (studs / holes), so a calibration is done once per printer.
+const PRINTERS = {
+  "Bambu Lab": [["X1 Carbon / X1E / P1S / P1P / P2S", 256, 256, 256], ["A1", 256, 256, 256], ["A1 mini", 180, 180, 180],
+                ["H2D (both nozzles)", 300, 320, 325], ["H2S", 340, 320, 340]],
+  "Prusa": [["MK4 / MK4S / MK3S+", 250, 210, 220], ["CORE One", 250, 220, 270], ["MINI+", 180, 180, 180], ["XL", 360, 360, 360]],
+  "Creality": [["Ender 3 / V2 / V3 SE", 220, 220, 250], ["Ender 3 S1 / S1 Pro", 220, 220, 270], ["K1 / K1C", 220, 220, 250],
+               ["K1 Max", 300, 300, 300], ["K2 Plus", 350, 350, 350], ["Hi", 260, 260, 300]],
+  "Elegoo": [["Centauri Carbon", 256, 256, 256], ["Neptune 4 / 4 Pro", 225, 225, 265], ["Neptune 4 Plus", 320, 320, 385]],
+  "Anycubic": [["Kobra 3", 250, 250, 260], ["Kobra S1", 250, 250, 250]],
+  "Snapmaker": [["U1", 270, 270, 270], ["J1 / J1s", 300, 200, 200], ["Artisan", 400, 400, 400]],
+  "Qidi": [["Q1 Pro", 245, 245, 240], ["Plus4", 305, 305, 280]],
+  "Sovol": [["SV06", 220, 220, 250], ["SV08", 350, 350, 345]],
+  "Flashforge": [["Adventurer 5M / 5M Pro", 220, 220, 220]],
+  "Voron": [["2.4 (350)", 350, 350, 340], ["Trident (300)", 300, 300, 250]],
+};
+const PKEY = "printmybricks.printers", PSEL = "printmybricks.printer";
+const ownPrinters = () => { try { return JSON.parse(localStorage.getItem(PKEY)) || []; } catch (e) { return []; } };
+const saveOwn = list => { try { localStorage.setItem(PKEY, JSON.stringify(list)); } catch (e) {} printerStore.push(); };
+// saved printers are kept on the server (fit.js PMBShared) like the fit profiles, so every
+// browser has them; this browser keeps a copy and its own choice of printer
+const printerStore = PMBShared({
+  url: "/api/printers", key: "printers", synced: PKEY + ".synced",
+  read: () => Object.fromEntries(ownPrinters().filter(p => p && p.id).map(({ id, ...p }) => [id, p])),
+  write: items => { try { localStorage.setItem(PKEY, JSON.stringify(Object.entries(items).map(([id, p]) => ({ id, ...p })))); } catch (e) {} },
+  changed: () => { const v = $("preset").value; fillPrinters(v); if ($("preset").value !== v || v.startsWith("own:")) applyPrinter(); },
 });
+const sizeInputs = ["px", "py", "pz"];
+// an own printer keeps the name of its fit profile (fit.js); printers saved before fit
+// profiles existed had two values (stud, hole): those become a profile of their own
+function linkFit(own) {
+  const s = PMBFit.load();
+  if (!own.fit && (own.stud || own.hole)) {
+    let name = own.name, i = 2;
+    while (s.profiles[name]) name = `${own.name} (${i++})`;
+    const f = {}; PMBFit.KEYS.forEach(k => f[k] = /hole$/.test(k) ? own.hole || 0 : own.stud || 0);
+    s.profiles[name] = PMBFit.clean(f); own.fit = name; delete own.stud; delete own.hole;
+    const list = ownPrinters(), p = list.find(q => q.id === own.id);
+    if (p) { Object.assign(p, own); delete p.stud; delete p.hole; saveOwn(list); }
+  }
+  if (own.fit && s.profiles[own.fit] && s.active !== own.fit) { s.active = own.fit; PMBFit.save(s); }
+  else if (own.fit && s.profiles[own.fit]) PMBFit.save(s);
+}
+window.addEventListener("pmb-fit", () => {   // fit profile picked: keep it with the chosen own printer
+  const v = $("preset").value;
+  if (!v.startsWith("own:")) return;
+  const list = ownPrinters(), p = list.find(q => "own:" + q.id === v), active = PMBFit.load().active;
+  if (p && p.fit !== active) { p.fit = active; saveOwn(list); }
+});
+function fillPrinters(sel) {
+  const own = ownPrinters();
+  let h = own.length ? `<optgroup label="My printers">${own.map(p => `<option value="own:${esc(p.id)}">${esc(p.name)}</option>`).join("")}</optgroup>` : "";
+  for (const [brand, list] of Object.entries(PRINTERS))
+    h += `<optgroup label="${esc(brand)}">${list.map(([n, x, y, z]) =>
+      `<option value="std:${x},${y},${z}:${esc(brand + " " + n)}">${esc(brand + " " + n)} (${x}×${y}×${z})</option>`).join("")}</optgroup>`;
+  $("preset").innerHTML = h + `<option value="custom">Other size…</option>`;
+  $("preset").value = sel && [...$("preset").options].some(o => o.value === sel) ? sel : $("preset").options[own.length ? own.length : 0].value;
+}
+function applyPrinter() {
+  const v = $("preset").value, own = v.startsWith("own:") && ownPrinters().find(p => "own:" + p.id === v);
+  if (own) {
+    own.size.forEach((n, i) => $(sizeInputs[i]).value = n);
+    linkFit(own);
+  } else if (v.startsWith("std:")) {
+    v.slice(4).split(":")[0].split(",").forEach((n, i) => $(sizeInputs[i]).value = n);
+  } else {
+    try { (JSON.parse(localStorage.getItem(PSEL + ".custom")) || []).forEach((n, i) => $(sizeInputs[i]).value = n); } catch (e) {}
+  }
+  $("printerOwn").hidden = !own; $("printerSave").hidden = !!own;
+  try { localStorage.setItem(PSEL, v); } catch (e) {}
+}
+function updateOwn() {   // size or fit edited: keep it in the selected own printer
+  const v = $("preset").value;
+  if (!v.startsWith("own:")) {
+    if (v.startsWith("std:") && sizeInputs.some((id, i) => +$(id).value !== +v.slice(4).split(":")[0].split(",")[i]))
+      $("preset").value = "custom";
+    if ($("preset").value === "custom") try {
+      localStorage.setItem(PSEL, "custom"); localStorage.setItem(PSEL + ".custom", JSON.stringify(sizeInputs.map(id => +$(id).value)));
+      $("printerOwn").hidden = true; $("printerSave").hidden = false;
+    } catch (e) {}
+    return;
+  }
+  const list = ownPrinters(), p = list.find(q => "own:" + q.id === v);
+  if (!p) return;
+  p.size = sizeInputs.map(id => +$(id).value);
+  saveOwn(list);
+}
+$("preset").addEventListener("change", () => { applyPrinter(); if ($("preset").value === "custom") $("px").focus(); });
+sizeInputs.forEach(id => $(id).addEventListener("change", updateOwn));
+$("printerAdd").addEventListener("click", () => {
+  const v = $("preset").value;
+  const base = v.startsWith("std:") ? v.split(":").slice(2).join(":") : "My printer";
+  const name = $("printerName").value.trim() || base;
+  const list = ownPrinters(), id = Date.now().toString(36);
+  list.push({ id, name, size: sizeInputs.map(i => +$(i).value), fit: PMBFit.load().active });
+  saveOwn(list); $("printerName").value = "";
+  fillPrinters("own:" + id); applyPrinter();
+});
+$("printerDel").addEventListener("click", () => {
+  const v = $("preset").value;
+  saveOwn(ownPrinters().filter(p => "own:" + p.id !== v));
+  fillPrinters(); applyPrinter();
+});
+fillPrinters(localStorage.getItem(PSEL)); applyPrinter();
 
 // ---------- loading overlay on the 3D view
 let busyTimer = null, busyStart = 0, busyNote = "";
@@ -271,20 +443,38 @@ function busyShow(title, note, frac) {
 }
 function busyTick() { const s = Math.round((Date.now() - busyStart) / 1000); $("busyText").textContent = busyNote + (s >= 2 ? ` · ${s} s` : ""); }
 function busyHide() { clearInterval(busyTimer); busyTimer = null; $("busy").hidden = true; }
-// ---------- export
+// ---------- quick preview right after opening (LDraw's own shapes, before converting)
+let shownExport = false;
+async function loadPreview(id) {
+  shownExport = false;
+  const v = await viewer;
+  if (!v) return;
+  busyShow("Loading the 3D preview…", "LDraw's own shapes, before converting");
+  try {
+    const res = await fetch("/api/model/preview/" + id);
+    const p = await res.json();
+    if (!res.ok) throw new Error(p.error || res.statusText);
+    // a newer model, or the converted parts, may be on screen already
+    if (model && model.id === id && !shownExport) v.load(p, [+$("px").value, +$("py").value]);
+  } catch (e) {
+    if (model && model.id === id && !shownExport) $("empty").textContent = "No quick preview for this model (" + e.message + "). Convert still works.";
+  } finally { if (!shownExport) busyHide(); }
+}
+// ---------- convert (export)
 $("go").onclick = async () => {
   if (!model) return;
+  shownExport = true;
   $("go").disabled = true; $("files").innerHTML = ""; $("problems").textContent = "";
   status($("status"), `<span class="spinner"></span>Starting…`);
-  busyShow("Exporting the model…", "Starting");
+  busyShow("Converting the model…", "Starting");
   try {
     const res = await fetch("/api/model/export", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: model.id, plate_x: +$("px").value, plate_y: +$("py").value, plate_z: +$("pz").value,
-        gap: +$("gap").value, stud: +$("stud").value, hole: +$("hole").value, shape: $("shape").value, split: $("split").value === "1" }) });
+        gap: +$("gap").value, fit: PMBFit.current(), shape: $("shape").value, split: $("split").value === "1" }) });
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || res.statusText);
     lastExport = { model: model.name || model.filename || "", options: JSON.parse(JSON.stringify({ plate: [+$("px").value, +$("py").value, +$("pz").value],
-      gap: +$("gap").value, stud: +$("stud").value, hole: +$("hole").value, shape: $("shape").value, split: $("split").value === "1" })) };
+      gap: +$("gap").value, fit: PMBFit.current(), shape: $("shape").value, split: $("split").value === "1" })) };
     poll(r.job);
   } catch (e) { busyHide(); status($("status"), esc(e.message), "err"); $("go").disabled = false; }
 };
@@ -304,7 +494,7 @@ async function poll(job, fails = 0) {
     : "Waiting for the converter…"));
   if (j.total) busyShow(`Converting parts: ${j.done} of ${j.total}`, (j.current ? "Busy with: " + j.current : "Each different part is converted once") +
     (slow ? ". Big parts can take a minute; after 4 minutes a part gets LDraw's mesh as it is" : ""), j.done / j.total);
-  else busyShow("Exporting the model…", "Waiting for the converter");
+  else busyShow("Converting the model…", "Waiting for the converter");
   setTimeout(() => poll(job), 1000);
 }
 // The Review tab builds a troubleshooting report from the last export (kept in this browser only).
@@ -317,7 +507,8 @@ function done(r) {
   remember({ seconds: r.seconds, instances: r.instances, unique_parts: r.unique_parts, clearance: r.clearance,
              files: r.files.map(f => f.file), problems: r.problems, notes: r.notes });
   const c = r.clearance, fit = c.pins || c.holes ? ` Fit: ${c.pins} studs/pins/tubes thinner, ${c.holes} holes wider` + (c.skipped ? `, ${c.skipped} left as they are (they can't change without tearing the part)` : "") + "." : "";
-  status($("status"), `Done in ${r.seconds} s: ${r.instances} parts from ${r.unique_parts} conversions.` + esc(fit), r.problems.length ? "warn" : "ok");
+  const scaleNote = c.scale && c.scale !== 1 ? ` Print scale ${Math.round(c.scale * 1000) / 10}%.` : "";
+  status($("status"), `Done in ${r.seconds} s: ${r.instances} parts from ${r.unique_parts} conversions.` + esc(fit + scaleNote), r.problems.length ? "warn" : "ok");
   $("files").innerHTML = `<li><a class="btn" href="${r.zip_url}" download>Download all (zip)</a></li>` +
     r.files.map(f => `<li>${f.rgb ? `<span class="sw" style="background:${f.rgb}"></span>` : ""}<a href="${f.url}" download>${esc(f.file)}${f.file.endsWith(".3mf") ? " (zip)" : ""}</a>` +
       (f.parts && f.rgb ? ` <span class="hint">${f.parts} parts</span>` : "") + `</li>`).join("");
@@ -333,6 +524,7 @@ const viewer = (async () => {
   try {
     const THREE = await import("three");
     const { OrbitControls } = await import("three-orbit");
+    const { wheelZoom, zoomLimits } = await import("/zoom.js");
     const host = $("canvas");
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(window.devicePixelRatio);
@@ -341,6 +533,7 @@ const viewer = (async () => {
     const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 20000);
     camera.up.set(0, 0, 1);
     const controls = new OrbitControls(camera, renderer.domElement);
+    wheelZoom(controls, host);
     scene.add(new THREE.HemisphereLight(0xffffff, 0x777777, 1.6));
     const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(1, -1.5, 2); scene.add(sun);
     const resize = () => { const w = host.clientWidth, h = host.clientHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); };
@@ -364,7 +557,9 @@ const viewer = (async () => {
       const mats = {};
       for (const it of items) {
         const rgb = it.rgb || rgbAll || "#999999";
-        mats[rgb] ||= new THREE.MeshStandardMaterial({ color: rgb, roughness: .5, metalness: 0, flatShading: true });
+        // both sides: LDraw's own triangles (quick preview) are not all wound the same way
+        mats[rgb] ||= new THREE.MeshStandardMaterial({ color: rgb, roughness: .5, metalness: 0, flatShading: true,
+          side: data.quick ? THREE.DoubleSide : THREE.FrontSide });
         const mesh = new THREE.Mesh(geom(it.mesh), mats[rgb]);
         mesh.userData.part = it.mesh;
         const m = it.m;
@@ -382,6 +577,7 @@ const viewer = (async () => {
       controls.target.copy(sphere.center);
       camera.position.copy(sphere.center).add(new THREE.Vector3(1, -1.4, 1).normalize().multiplyScalar(sphere.radius * 3.2));
       camera.near = sphere.radius / 100; camera.far = sphere.radius * 100; camera.updateProjectionMatrix();
+      zoomLimits(controls, sphere.radius); controls.update();
       $("empty").hidden = true;
     }
     // ---- hover shows the part number, click copies it (one raycast per frame, only on mouse move)
@@ -445,6 +641,9 @@ const viewer = (async () => {
         geoms = {}; data = preview; plateSize = plate;
         $("viewSel").innerHTML = `<option value="model">Whole model</option>` +
           preview.plates.map((p, i) => `<option value="${i}">${esc(p.label)}</option>`).join("");
+        $("viewSel").hidden = !!preview.quick;
+        $("viewNote").hidden = !preview.quick;
+        $("viewNote").textContent = "Quick preview: LDraw's own shapes. Convert for the print-ready parts and the build plates.";
         $("viewbar").hidden = false;
         show(data.model, null, false);
       }

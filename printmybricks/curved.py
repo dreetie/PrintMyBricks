@@ -1771,6 +1771,10 @@ def curved_shape(flat, log=None, symmetry=True):
             "mirrored": "xy"[axis] if axis is not None else None,
             "max_fit_error_mm": round(max(errs), 3) if errs else 0.0,
             "seconds": round(time.time() - t0, 1)}
+    if flat.print_scale != 1.0:                      # print scale (clearance.py)
+        from .clearance import scale_shape
+        shape = scale_shape(shape, flat.print_scale)
+        info["volume_mm3"] = info.get("volume_mm3", 0) * flat.print_scale ** 3
     return shape, info
 
 

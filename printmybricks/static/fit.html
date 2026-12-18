@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrintMyBricks - fit</title>
+<style>
+  :root {
+    --bg: #f4f4f1; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e2e2dc;
+    --accent: #c4281c; --accent-ink: #ffffff; --ok: #237a3b; --warn: #a15c00; --err: #b3261e;
+    color-scheme: light dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .tabs { display: flex; gap: 2px; padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .tabs a { padding: 10px 16px; margin-bottom: -1px; color: var(--muted); text-decoration: none; font: 600 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+            border-bottom: 2px solid transparent; }
+  .tabs a:hover { color: var(--ink); }
+  .tabs a[aria-current=page] { color: var(--ink); border-bottom-color: var(--accent); }
+  header { padding: 18px 24px; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 22px; }
+  header span { color: var(--muted); font-size: 14px; }
+  main { display: grid; grid-template-columns: minmax(300px, 420px) 1fr; gap: 20px; padding: 20px 24px; align-items: start; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  main > section { background: var(--card, var(--panel)); border: 1px solid var(--line); border-radius: var(--radius, 12px);
+            padding: 18px 20px; animation: pmb-in .35s ease-out both; }
+  main > section + section { animation-delay: .08s; }
+  @keyframes pmb-in { from { opacity: 0; transform: translateY(8px); } }
+  @media (prefers-reduced-motion: reduce) { main > section { animation: none; } }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; }
+  .hint { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  label.row { display: grid; grid-template-columns: 1fr 100px; align-items: center; gap: 8px; font-size: 14px; margin-top: 8px; }
+  label.row small { display: block; color: var(--muted); font-size: 12px; }
+  input[type=number], input[type=text], select { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
+            background: var(--bg); color: var(--ink); font: inherit; }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  details.share { margin-top: 12px; } details.share summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; border-radius: 8px; border: 0;
+         background: var(--accent); color: var(--accent-ink); font: inherit; font-weight: 600; cursor: pointer; text-decoration: none;
+         transition: transform .12s, filter .12s; }
+  .btn:hover { filter: brightness(1.08); } .btn:active { transform: translateY(1px); }
+  .btn.secondary { background: transparent; color: var(--ink); border: 1px solid var(--line); font-weight: 500; padding: 6px 10px; font-size: 14px; }
+  .btn:disabled { opacity: .4; pointer-events: none; }
+  .status { margin-top: 10px; font-size: 14px; min-height: 20px; }
+  .status.err { color: var(--err); } .status.ok { color: var(--ok); }
+  .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin-top: 6px; font-size: 14px; }
+  .grid3 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; font-size: 13px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; margin-top: 10px; }
+  td, th { padding: 6px 6px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; }
+  .legend svg { width: 100%; max-height: 420px; margin-top: 6px; background: color-mix(in srgb, var(--ink) 4%, transparent);
+                border: 1px solid var(--line); border-radius: 10px; }
+  .legend text { font: 600 4px system-ui, sans-serif; fill: var(--ink); }
+  .legend .tag { font-size: 6px; fill: var(--accent-ink); }
+  .pick { display: flex; gap: 4px; flex-wrap: wrap; }
+  .pick label { display: inline-grid; place-items: center; min-width: 46px; padding: 4px 6px; border: 1px solid var(--line);
+                border-radius: 8px; cursor: pointer; font-size: 13px; line-height: 1.2; transition: background .12s, border-color .12s; }
+  .pick label small { color: var(--muted); font-size: 11px; }
+  .pick input { display: none; }
+  .pick .size { font-size: 12px; font-weight: 600; }
+  .pick label.zero { border-style: dashed; border-color: var(--muted); }
+  .pick label:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent);
+             border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  ol { padding-left: 20px; margin: 6px 0 0; font-size: 14px; } ol li { margin-top: 4px; }
+</style>
+<link rel="stylesheet" href="/theme.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<nav class="tabs" aria-label="Sections"><a href="/">Single parts</a><a href="/model">Models</a><a href="/fit" aria-current="page">Fit</a><a href="/report">Report problems</a><span style="order:99;margin-left:auto;align-self:center;padding:6px 0;font:12px/1.3 system-ui,sans-serif;color:var(--muted)" title="This is an independent project for personal use, not for selling copies of parts.">Unofficial tool for LEGO&reg;-compatible parts. LEGO&reg; is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this project.</span></nav>
+<header><h1>Fit for your printer</h1>
+  <span>Make printed bricks click like real ones: a fit profile per printer and filament, found with one test print.</span></header>
+<main>
+  <section>
+    <h2>Fit profile</h2>
+    <label class="row" style="grid-template-columns:1fr 2fr">Profile <select id="profile"></select></label>
+    <div id="fields"></div>
+    <label class="row"><span>Print scale (%)<small>Bigger or smaller prints. Clearances stay the same in real mm.</small></span>
+      <input id="scale" type="number" min="25" max="400" step="5"></label>
+    <div class="hint">Values are a change of diameter in mm: positive makes studs, pins and axles thinner and holes wider,
+      negative the other way. Set your slicer's own XY and elephant foot compensation first; these come on top.</div>
+    <div class="bar">
+      <input id="pname" type="text" placeholder="Profile name, e.g. Printer + PLA" style="flex:1 1 180px">
+      <button class="btn secondary" id="saveNew" type="button">Save as new</button>
+      <button class="btn secondary" id="saveCur" type="button">Save</button>
+      <button class="btn secondary" id="del" type="button">Delete</button>
+    </div>
+    <div class="status" id="pstatus"></div>
+    <div class="hint" id="where"></div>
+    <details class="share">
+      <summary>Share, back up, import or use on the command line</summary>
+      <div class="bar">
+        <button class="btn secondary" id="copy" type="button" title="Copies the active profile as one line of text (PMB1.…). Quick way to share a profile with someone else.">Copy fit code</button>
+        <button class="btn secondary" id="json" type="button" title="Saves the active profile with its name as a .json file. Also works with the command line: --fit file.json">Download .json</button>
+        <button class="btn secondary" id="backup" type="button" title="Saves all your profiles, with their names, in one .json file.">Back up all profiles (.json)</button>
+        <button class="btn secondary" id="importBtn" type="button" title="Reads a profile .json or a backup of all profiles. Existing profiles are never overwritten.">Import .json</button>
+        <input id="importFile" type="file" accept=".json,application/json" multiple hidden>
+      </div>
+      <div class="hint">A <b>fit code</b> is quick text to share one profile. A <b>.json file</b> keeps profiles with their
+        names: one profile (also for the command line) or a backup of all. Importing never overwrites: a profile with the
+        same name and other values is added as “Name (2)”.</div>
+      <div class="bar">
+        <input id="code" type="text" placeholder="Paste a fit code" title="Paste a fit code (PMB1.…) that someone copied, then press Add." style="flex:1 1 180px">
+        <button class="btn secondary" id="add" type="button">Add</button>
+      </div>
+    </details>
+  </section>
+
+  <section>
+    <h2>Fit gauges</h2>
+    <ol>
+      <li>Choose below what your prints must fit, the scale and the shape, then make the gauge strips and print them with the
+        printer and filament of this profile.</li>
+      <li>Every strip tests one kind of connection and is made of a few cells in one piece. Only that connection changes
+        from cell to cell. Cell 1 is at the arrow and is the tightest; count on from there.</li>
+      <li>Try every cell with real LEGO® parts, or with the printed partner pieces next to the strip, and choose the one that
+        clicks best: it holds firmly and comes off without a fight.</li>
+      <li>Click <i>Use my picks</i> and save the profile. For an even better fit, print a <i>finer round</i>: new strips around
+        your picks with half the step.</li>
+    </ol>
+    <div class="grid3" style="grid-template-columns:2fr 1fr 1fr">
+      <label>Must fit <select id="mate">
+        <option value="lego">Real LEGO® parts</option>
+        <option value="printed">Other printed parts (adds partner pieces)</option></select></label>
+      <label>Test scale (%) <input id="tscale" type="number" min="25" max="400" step="5"></label>
+      <label>Shape <select id="tshape">
+        <option value="mesh">Fast mesh</option>
+        <option value="auto">Auto</option>
+        <option value="smooth">Smooth</option></select></label>
+    </div>
+    <div class="hint">Partner pieces are printed with the profile as it is (typical values where it has none), next to each
+      strip. Test scale: print the gauges at the scale you plan to print at, to check the fit there too. Shape: as for a model
+      export.</div>
+    <div class="hint" id="pairNote" hidden>For printed parts only the sum of a pin and its hole matters, so the hole strips are
+      off: their holes keep the profile's value and the pin, bar and axle strips find the fit. Testing both sides of a pair at
+      once can make them chase each other.</div>
+    <div class="checks" id="rows"></div>
+    <div class="grid3">
+      <label>Cells per strip <input id="cells" type="number" min="2" max="7" step="1" value="5"></label>
+      <label>Step (mm) <input id="step" type="number" min="0.005" max="0.5" step="0.01" value="0.06"></label>
+      <label>Plate width (mm) <input id="px" type="number" min="50" step="1" value="256"></label>
+      <label>Plate depth (mm) <input id="py" type="number" min="50" step="1" value="256"></label>
+    </div>
+    <div class="hint">The middle cell of a strip has the profile's value (a typical value when it is still 0).</div>
+    <div class="bar"><button class="btn" id="make" type="button">Make gauge strips (3MF)</button></div>
+    <div class="status" id="tstatus"></div>
+    <div id="result" hidden>
+      <div class="hint" style="margin-top:12px">Top view of the plate, front at the bottom. The letter is raised on each
+        strip's arrow; cell 1 is next to it. Light shapes are partner pieces.</div>
+      <div id="legend" class="legend"></div>
+      <table><thead><tr><th>Strip</th><th>Which cell fits best? Counted from the arrow: tighter ◀ ▶ looser</th></tr></thead><tbody id="picks"></tbody></table>
+      <div class="bar"><button class="btn" id="use" type="button">Use my picks</button>
+        <button class="btn secondary" id="finer" type="button">Finer round around my picks</button>
+        <span class="hint" id="madeFor"></span></div>
+    </div>
+  </section>
+</main>
+<script src="/fit.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const F = PMBFit;
+const DEFAULT_ROWS = ["stud", "tube", "bar", "barhole", "pinhole", "axle", "axlehole"];
+const LAST = "pmb.fittest.v1";
+
+$("fields").innerHTML = F.CATEGORIES.map(([k, label, help]) =>
+  `<label class="row"><span>${esc(label)}<small>${esc(help)}</small></span><input id="f_${k}" type="number" step="0.01" min="-1" max="1"></label>`).join("");
+$("rows").innerHTML = F.CATEGORIES.map(([k, label]) =>
+  `<label><input type="checkbox" value="${k}" ${DEFAULT_ROWS.includes(k) ? "checked" : ""}> ${esc(label)}</label>`).join("");
+
+function status(el, html, cls) { el.className = "status" + (cls ? " " + cls : ""); el.innerHTML = html; }
+function formFit() { const f = {}; F.KEYS.forEach(k => f[k] = parseFloat($("f_" + k).value) || 0); return F.clean(f); }
+function draw() {
+  const s = F.load();
+  $("profile").innerHTML = Object.keys(s.profiles).map(n => `<option>${esc(n)}</option>`).join("");
+  $("profile").value = s.active;
+  const fit = s.profiles[s.active];
+  F.KEYS.forEach(k => $("f_" + k).value = fit[k] || 0);
+  $("scale").value = Math.round(s.scale * 1000) / 10;
+  $("pname").value = s.active === F.NONE ? "" : s.active;
+  $("saveCur").disabled = $("del").disabled = s.active === F.NONE;
+}
+$("profile").onchange = () => { const s = F.load(); s.active = $("profile").value; F.save(s); draw(); };
+$("scale").onchange = () => {
+  const v = parseFloat($("scale").value);
+  if (!(v >= 25 && v <= 400)) return draw();
+  const s = F.load(); s.scale = v / 100; F.save(s);
+};
+function store(name) {
+  name = (name || "").trim().slice(0, 60);
+  if (!name) return status($("pstatus"), "Give the profile a name first.", "err");
+  if (name === F.NONE) return status($("pstatus"), "That name is taken by the built-in profile.", "err");
+  const s = F.load(); s.profiles[name] = formFit(); s.active = name; F.save(s); draw();
+  status($("pstatus"), `Saved “${esc(name)}”. Every page uses it now.`, "ok");
+}
+$("saveNew").onclick = () => store($("pname").value);
+$("saveCur").onclick = () => {
+  const s = F.load(), name = $("pname").value.trim();
+  if (name && name !== s.active && name !== F.NONE) delete s.profiles[s.active];   // renamed
+  F.save(s); store(name || s.active);
+};
+$("del").onclick = () => {
+  const s = F.load();
+  if (s.active === F.NONE) return;
+  delete s.profiles[s.active]; s.active = F.NONE; F.save(s); draw();
+  status($("pstatus"), "Profile deleted.", "ok");
+};
+$("copy").onclick = async () => {
+  const s = F.load(), code = F.encode(s.active, formFit());
+  try { await navigator.clipboard.writeText(code); status($("pstatus"), "Fit code copied.", "ok"); }
+  catch (e) { $("code").value = code; status($("pstatus"), "Copy the code from the field below.", "ok"); }
+};
+$("json").onclick = () => {
+  const s = F.load(), blob = new Blob([JSON.stringify({ name: s.active, fit: { ...formFit(), scale: s.scale } }, null, 2)], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = (s.active.replace(/[^\w\-]+/g, "_") || "fit") + ".json"; a.click();
+};
+$("backup").onclick = () => {
+  const s = F.load(), profiles = {};
+  Object.keys(s.profiles).filter(n => n !== F.NONE).forEach(n => profiles[n] = F.clean(s.profiles[n]));
+  if (!Object.keys(profiles).length) return status($("pstatus"), "There are no saved profiles to back up yet.", "err");
+  const blob = new Blob([JSON.stringify({ printmybricks: "fit-profiles", version: 1, active: s.active, scale: s.scale, profiles }, null, 2)],
+    { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = "printmybricks-fit-profiles.json"; a.click();
+};
+// add profiles without overwriting: same name and same values is skipped, other values get "(2)"
+function addProfiles(list) {
+  const s = F.load(), same = (a, b) => F.KEYS.every(k => (a[k] || 0) === (b[k] || 0));
+  let added = 0, skipped = 0, last = null;
+  for (const p of list) {
+    const base = String(p.name || "Imported").trim().slice(0, 60) || "Imported";
+    if (s.profiles[base] && same(s.profiles[base], p.fit)) { skipped++; continue; }
+    let name = base === F.NONE ? "Imported" : base, i = 2;
+    while (s.profiles[name]) {
+      if (same(s.profiles[name], p.fit)) { name = null; break; }
+      name = `${base} (${i++})`;
+    }
+    if (!name) { skipped++; continue; }
+    s.profiles[name] = p.fit; added++; last = name;
+  }
+  if (last) s.active = last;
+  F.save(s); draw();
+  return { added, skipped, last };
+}
+function profilesFromJson(o, file) {
+  if (o && o.profiles && typeof o.profiles === "object")
+    return Object.entries(o.profiles).map(([name, fit]) => ({ name, fit: F.clean(fit) }));
+  if (o && o.fit && typeof o.fit === "object")
+    return [{ name: o.name || file.replace(/\.json$/i, ""), fit: F.clean(o.fit) }];
+  throw new Error(`${file}: not a PrintMyBricks fit profile`);
+}
+$("importBtn").onclick = () => $("importFile").click();
+$("importFile").onchange = async () => {
+  const files = [...$("importFile").files]; $("importFile").value = "";
+  try {
+    let list = [];
+    for (const f of files) {
+      let o;
+      try { o = JSON.parse(await f.text()); } catch (e) { throw new Error(`${f.name}: not a valid .json file`); }
+      list = list.concat(profilesFromJson(o, f.name));
+    }
+    const r = addProfiles(list);
+    status($("pstatus"), r.added ? `Imported ${r.added} profile${r.added > 1 ? "s" : ""}` +
+      (r.skipped ? `, ${r.skipped} already here` : "") + `. Active now: “${esc(r.last)}”.`
+      : "Nothing new: these profiles are already here.", "ok");
+  } catch (e) { status($("pstatus"), esc(e.message), "err"); }
+};
+$("add").onclick = () => {
+  try {
+    const p = F.decode($("code").value), s = F.load();
+    let name = p.name === F.NONE ? "Imported" : p.name, i = 2;
+    while (s.profiles[name]) name = `${p.name} (${i++})`;
+    s.profiles[name] = p.fit; s.active = name; F.save(s); draw(); $("code").value = "";
+    status($("pstatus"), `Added “${esc(name)}”.`, "ok");
+  } catch (e) { status($("pstatus"), esc(e.message), "err"); }
+};
+window.addEventListener("storage", e => { if (e.key && e.key.startsWith("pmb.")) draw(); });
+window.addEventListener("pmb-fit-synced", draw);
+fetch("/api/fit/profiles").then(r => r.json()).then(r => {
+  $("where").textContent = r.persistent
+    ? "Profiles are kept by the app, so every browser that opens it sees them."
+    : "Profiles are kept by the app for every browser, but only until the container stops: start it with the /data volume (see the README) to keep them.";
+}).catch(() => {});
+
+// ---------- fit gauge strips
+function drawLegend(t) {
+  const el = $("legend");
+  if (!t.layout || !t.layout.length) { el.innerHTML = ""; return; }
+  const B = t.layout.map(o => o.box), pad = 4;
+  const x0 = Math.min(...B.map(b => b[0])) - pad, y0 = Math.min(...B.map(b => b[1])) - pad;
+  const x1 = Math.max(...B.map(b => b[2])) + pad + 40, y1 = Math.max(...B.map(b => b[3])) + pad;
+  const label = Object.fromEntries(t.rows.map(r => [r.category, r.label]));
+  const H = y1 - y0, Y = y => H - (y - y0);                 // plate y points away from you: flip it
+  let svg = `<svg viewBox="0 0 ${x1 - x0} ${H}" role="img" aria-label="Layout of the gauge strips">`;
+  const right = {};
+  for (const o of t.layout) {
+    const [a, b, c, d] = o.box, x = a - x0, y = Y(d), w = c - a, h = d - b;
+    svg += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1" fill="${o.partner ? "var(--muted)" : "var(--accent)"}"` +
+      ` opacity="${o.partner ? 0.35 : 0.85}"><title>${esc(o.name)}</title></rect>`;
+    if (!o.partner) svg += `<text class="tag" x="${x + 1.5}" y="${y + h / 2 + 2}">${esc(o.letter)}</text>`;
+    right[o.category] = Math.max(right[o.category] || 0, c - x0);
+    right[o.category + "y"] = Y((b + d) / 2);
+  }
+  for (const r of t.rows)
+    svg += `<text x="${right[r.category] + 3}" y="${right[r.category + "y"] + 1.5}">${esc(r.letter + " " + r.label)}</text>`;
+  el.innerHTML = svg + "</svg>";
+}
+// the real size a cell prints at: studs, pins, bars and axle arms get thinner with a
+// positive value, holes and axle slots wider (at the gauge's print scale)
+function cellSize(r, v, scale) {
+  if (!r.nominal_mm) return "";
+  const mm = r.nominal_mm * (scale || 1) + (r.hole ? v : -v);
+  return (r.measure === "Ø" ? "Ø " : "") + mm.toFixed(2);
+}
+function cellTitle(r, v, i, scale) {
+  const what = { "Ø": "diameter", arm: "axle arm width", slot: "axle slot width" }[r.measure] || "size";
+  return `Cell ${i + 1}: ${what} ${cellSize(r, v, scale).replace("Ø ", "")} mm (clearance ${v > 0 ? "+" : ""}${v} mm)` +
+    (i === r.zero_cell ? ", exactly LEGO size: marked with a small tab on the print" : "");
+}
+function sizeNote(r, scale) {
+  const what = { "Ø": "diameter", arm: "axle arm width", slot: "axle slot width" }[r.measure] || "size";
+  const lego = (r.nominal_mm * (scale || 1)).toFixed(2);
+  const where = r.zero_cell != null ? `cell ${r.zero_cell + 1} (small tab in front of it on the print)` : "between two cells, not printed";
+  return `Big numbers: the ${what} in mm. LEGO size ${lego} mm is ${where}. ` +
+    (r.hole ? "Left cells are smaller holes (tighter), right cells bigger (looser)." :
+              "Left cells are fatter (tighter), right cells thinner (looser).");
+}
+function showTest(t) {
+  if (!t) return;
+  $("result").hidden = false;
+  $("madeFor").textContent = `Made for “${t.profile}”, step ${t.step} mm${t.round > 1 ? ", round " + t.round : ""}` +
+    `${t.scale && t.scale !== 1 ? ", at " + Math.round(t.scale * 1000) / 10 + "%" : ""}${t.partners ? ", with printed partners" : ""}.`;
+  drawLegend(t);
+  $("picks").innerHTML = t.rows.map(r => `<tr><td><b>${r.letter ? esc(r.letter) + " · " : ""}${esc(r.label)}</b><div class="hint">${esc(r.how)}</div>` +
+      (r.partner ? `<div class="hint">No LEGO at hand: ${esc(r.partner.how)} (${esc(r.partner.part)}).</div>` : "") +
+      (r.changed.every(n => !n) ? `<div class="hint" style="color:var(--err)">This part's ${esc(r.label.toLowerCase())} could not be changed.</div>` : "") +
+      `</td><td><div class="pick">` + r.values.map((v, i) =>
+        `<label class="${i === r.zero_cell ? "zero" : ""}" title="${esc(cellTitle(r, v, i, t.scale))}"><input type="radio" name="p_${r.category}" value="${v}" ${t.picks && t.picks[r.category] == v ? "checked" : ""}>` +
+        `<span>${i === 0 ? "▶ " : ""}${i + 1}</span><b class="size">${esc(cellSize(r, v, t.scale))}</b>` +
+        `<small>${v > 0 ? "+" : ""}${v.toFixed(3).replace(/0$/, "")}${i === r.zero_cell ? " · LEGO" : ""}</small></label>`).join("") +
+      `</div>` + (r.nominal_mm ? `<div class="hint">${esc(sizeNote(r, t.scale))}</div>` : "") + `</td></tr>`).join("");
+  $("picks").querySelectorAll("input").forEach(inp => inp.onchange = () => {
+    const last = JSON.parse(localStorage.getItem(LAST) || "null"); if (!last) return;
+    last.picks = last.picks || {}; last.picks[inp.name.slice(2)] = +inp.value; localStorage.setItem(LAST, JSON.stringify(last));
+  });
+}
+async function makeGauges(fit, rows, step, round) {
+  if (!rows.length) return status($("tstatus"), "Choose at least one strip.", "err");
+  $("make").disabled = $("finer").disabled = true;
+  status($("tstatus"), `<span class="spinner"></span> Making the gauge strips…`);
+  try {
+    const s = F.load();
+    const res = await fetch("/api/fittest", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fit: { ...fit, scale: (+$("tscale").value || 100) / 100 }, rows, cells: +$("cells").value, step,
+        partners: $("mate").value === "printed", shape: $("tshape").value,
+        plate_x: +$("px").value, plate_y: +$("py").value }) });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || res.statusText);
+    const t = { profile: s.active, step: r.step, rows: r.rows, picks: {}, round, scale: r.scale, shape: r.shape, partners: r.partners,
+      layout: r.layout, plate: r.plate };
+    localStorage.setItem(LAST, JSON.stringify(t));
+    showTest(t);
+    status($("tstatus"), `<a class="btn secondary" href="${r.download}">Download ${esc(r.file)}</a> ` +
+      `${r.size_mm[0]} × ${r.size_mm[1]} mm, ${r.rows.length} strips of ${r.cells} cells.`, "ok");
+  } catch (e) { status($("tstatus"), esc(e.message), "err"); }
+  $("make").disabled = $("finer").disabled = false;
+}
+$("make").onclick = () => makeGauges(formFit(), [...$("rows").querySelectorAll("input:checked")].map(i => i.value),
+  +$("step").value, 1);
+$("finer").onclick = () => {
+  const last = JSON.parse(localStorage.getItem(LAST) || "null");
+  const picks = last && last.picks || {}, rows = Object.keys(picks);
+  if (!rows.length) return status($("tstatus"), "Choose a cell in at least one strip first.", "err");
+  const fit = formFit(); rows.forEach(k => fit[k] = picks[k]);
+  const step = Math.max(0.01, Math.round(last.step / 2 * 1000) / 1000);
+  makeGauges(fit, rows, step, (last.round || 1) + 1);
+};
+$("use").onclick = () => {
+  let n = 0;
+  F.KEYS.forEach(k => {
+    const inp = document.querySelector(`input[name=p_${k}]:checked`);
+    if (inp) { $("f_" + k).value = inp.value; n++; }
+  });
+  status($("pstatus"), n ? `Filled in ${n} value${n > 1 ? "s" : ""}. Save the profile to keep them.` : "Pick a number in a row first.", n ? "ok" : "err");
+  if (n) $("pname").focus();
+};
+
+$("tscale").value = Math.round(F.load().scale * 1000) / 10;
+try { const o = JSON.parse(localStorage.getItem(LAST + ".opts") || "{}"); if (o.mate) $("mate").value = o.mate; if (o.shape) $("tshape").value = o.shape; } catch (e) {}
+const HOLE_ROWS = ["barhole", "pinhole", "axlehole"];
+function pairRows(changed) {
+  const printed = $("mate").value === "printed";
+  $("pairNote").hidden = !printed;
+  if (changed) $("rows").querySelectorAll("input").forEach(i => {
+    if (HOLE_ROWS.includes(i.value)) i.checked = !printed;
+    else if (printed && ["bar", "pin", "axle"].includes(i.value)) i.checked = true;
+  });
+}
+$("mate").addEventListener("change", () => pairRows(true));
+["mate", "tshape"].forEach(id => $(id).addEventListener("change", () =>
+  localStorage.setItem(LAST + ".opts", JSON.stringify({ mate: $("mate").value, shape: $("tshape").value }))));
+pairRows($("mate").value === "printed");
+draw();
+showTest(JSON.parse(localStorage.getItem(LAST) || "null"));
+</script>
+</body>
+</html>
