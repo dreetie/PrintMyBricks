@@ -40,9 +40,9 @@ def hires_flatten(lib, part, clearance=None):
                     keep.add(p)
                     changed = True
     flat = flatten(lib, part, hires=keep)
-    if clearance and any(clearance):
-        from .clearance import apply_clearance
-        flat.clearance = apply_clearance(flat, *clearance)
+    from .clearance import apply_fit, is_active
+    if is_active(clearance):
+        flat.clearance = apply_fit(flat, clearance)
     return flat
 
 
@@ -345,6 +345,7 @@ def write_obj(flat, path, name="part", cage=None):
         cage = cage_mesh(flat)
     P, faces, creases = cage
     V = np.stack([P[:, 0], -P[:, 1], -P[:, 2]], axis=1) * LDU_MM    # mm, Y up (LDraw is Y down)
+    V = V * flat.print_scale
     nq = sum(1 for f in faces if len(f) == 4)
     with open(path, "w") as f:
         f.write(f"# {name}: converted by PrintMyBricks ({nq} quads, {len(faces) - nq} triangles, "

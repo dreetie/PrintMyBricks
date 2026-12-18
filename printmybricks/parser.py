@@ -1,5 +1,6 @@
 """Flatten an LDraw file into world-space polygons, plus the analytic circles and
 curved surfaces implied by standard LDraw primitives."""
+import os
 import re
 import numpy as np
 
@@ -20,10 +21,12 @@ class Polygon:
     polygon's front side; pts are then ordered counter-clockwise seen from the front
     (outside), so the right-handed normal (p1-p0)x(p2-p0) points out. False: winding
     unknown (file not BFC certified), pts as written."""
-    __slots__ = ("pts", "surface", "color", "prim", "bfc")
+    __slots__ = ("pts", "surface", "color", "prim", "bfc", "src")
 
-    def __init__(self, pts, surface, color, prim=None, bfc=False):
+    def __init__(self, pts, surface, color, prim=None, bfc=False, src=None):
         self.pts, self.surface, self.color, self.prim, self.bfc = pts, surface, color, prim, bfc
+        self.src = src   # (name, instance) of the outermost non-circle primitive it came
+        #                  from, e.g. ("stud", 3), ("axlehole", 7); see Flattened.src_frames
 
 
 class Flattened:
@@ -36,6 +39,8 @@ class Flattened:
         self.files = set()     # paths of every file read, for the credits (credits.py)
         self.title = ""
         self.n_prims = 0
+        self.print_scale = 1.0  # outputs are scaled by this when written (clearance.py)
+        self.src_frames = {}   # primitive instance -> (M, t) of Polygon.src (clearance.py)
 
 
 def _circle_frame(M, t, y, r):
@@ -72,7 +77,7 @@ def _bfc_flags(tok):
 
 
 def _walk(lib, name, M, t, color, out, surface, relative_to, depth, hires=None, prim=None,
-          invert=False, certified=True):
+          invert=False, certified=True, src=None):
     """invert: the accumulated BFC inversion of this file (INVERTNEXT and mirroring
     matrices above it). certified: every file above this one is BFC certified, so the
     winding of this file's polygons can be trusted if it is certified too."""
@@ -83,6 +88,12 @@ def _walk(lib, name, M, t, color, out, surface, relative_to, depth, hires=None, 
     with open(path, encoding="utf-8", errors="replace") as f:
         lines = f.readlines()
     out.files.add(path)
+    if src is None and depth > 0 and os.path.basename(os.path.dirname(path)).lower() == "p":
+        base = os.path.splitext(os.path.basename(path))[0].lower()
+        if not PRIM_RE.match(base + ".dat"):
+            # a connection primitive (stud, axlehole, peghole, ...) or another one
+            src = (base, len(out.src_frames))
+            out.src_frames[src[1]] = (M, t)
     if depth == 0 and lines:
         out.title = lines[0][2:].strip() if lines[0].startswith("0") else ""
     # BFC (back face culling) state, see https://www.ldraw.org/article/415.html
@@ -133,7 +144,7 @@ def _walk(lib, name, M, t, color, out, surface, relative_to, depth, hires=None, 
             sub_invert = invert ^ invert_next ^ (np.linalg.det(lM) < 0)
             invert_next = False
             _walk(lib, sub, nM, nt, c, out, sub_surface, path, depth + 1, hires, sub_prim,
-                  sub_invert, certified and bool(file_certified))
+                  sub_invert, certified and bool(file_certified), src)
         elif kind in ("3", "4"):
             n = int(kind)
             if len(tok) < 2 + 3 * n:
@@ -145,7 +156,7 @@ def _walk(lib, name, M, t, color, out, surface, relative_to, depth, hires=None, 
             known = certified and bool(file_certified)
             if known and (ccw == invert):
                 pts = pts[::-1].copy()   # clockwise seen from the front: make it CCW
-            out.polygons.append(Polygon(pts, surface, c, prim, known))
+            out.polygons.append(Polygon(pts, surface, c, prim, known, src))
         elif kind in ("2", "5") and len(tok) >= 8:
             pts = np.array(_parse_floats(tok[2:8])).reshape(2, 3) @ M.T + t
             (out.lines if kind == "2" else out.cond_lines).append(pts)

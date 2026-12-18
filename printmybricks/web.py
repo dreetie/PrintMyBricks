@@ -42,6 +42,7 @@ os.makedirs(WORK, exist_ok=True)
 _convert_lock = threading.Lock()   # OpenCASCADE booleans are run one at a time
 _results = {}                       # id -> (step path, download name, created)
 _parts = {}                         # id -> part file, for the curved STEP made on request
+_fits = {}                          # id -> fit (clearance.py) of that conversion
 
 
 def make_library():
@@ -197,11 +198,11 @@ TIMEOUT = int(os.environ.get("PRINTMYBRICKS_TIMEOUT", "600"))
 SMOOTH_LEVELS = int(os.environ.get("PRINTMYBRICKS_SMOOTH_LEVELS", "3"))
 
 
-def _step_worker(conn, part_path, out, name):
+def _step_worker(conn, part_path, out, name, fit=None):
     """The STEP solid (and its STL) for a part, in a child process: the CAD kernel is
     the slow part, so it's only made when asked for."""
     try:
-        shape, info = build_shape(part_path, LIB)
+        shape, info = build_shape(part_path, LIB, fit)
         write_step(shape, out, os.path.splitext(name)[0])
         write_stl(shape, os.path.splitext(out)[0] + ".stl")
         conn.send({"ok": True, "info": info, "mesh": preview_mesh(shape)})
@@ -213,21 +214,23 @@ def _step_worker(conn, part_path, out, name):
         conn.close()
 
 
-def _worker(conn, part_path, out, name, mirror=True, step=False):
+def _worker(conn, part_path, out, name, mirror=True, step=False, fit=None):
     """Runs in a child process, so a crash or hang in the CAD kernel can't take
-    the web server down with it. Without step only the meshes are made (fast)."""
+    the web server down with it. Without step only the meshes are made (fast).
+    fit: print fit (clearance.py): per-feature clearance and print scale."""
     t0 = time.time()
     try:
         shape = None
         if step:
-            shape, info = build_shape(part_path, LIB)
+            shape, info = build_shape(part_path, LIB, fit)
             write_step(shape, out, os.path.splitext(name)[0])
             write_stl(shape, os.path.splitext(out)[0] + ".stl")
         else:
             plain = flatten(LIB, part_path)
             info = {"part": os.path.basename(part_path), "title": plain.title, "missing": sorted(plain.missing), "notes": []}
         info["step"] = step
-        flat = hires_flatten(LIB, part_path)
+        flat = hires_flatten(LIB, part_path, fit)
+        info["fit"] = getattr(flat, "clearance", None)
         cage = cage_mesh(flat)
         info["obj"] = write_obj(flat, os.path.splitext(out)[0] + ".obj", os.path.splitext(name)[0], cage)
         # the USD for Blender is made when it's downloaded (a few seconds that most conversions don't need)
@@ -238,7 +241,7 @@ def _worker(conn, part_path, out, name, mirror=True, step=False):
                       os.path.splitext(out)[0] + ".credits.txt",
                       ["smooth STL", "smooth OBJ", "OBJ", "USD", "STEP", "STL", "smooth STEP"])
         info["seconds"] = round(time.time() - t0, 1)
-        original = original_mesh(part_path)
+        original = original_mesh(part_path, flat.print_scale)
         info["ldraw_triangles"] = len(original["position"]) // 9 if original else 0
         conn.send({"ok": True, "info": info, "mesh": preview_mesh(shape) if shape is not None else None, "original": original,
                    "smooth": smooth})
@@ -250,7 +253,7 @@ def _worker(conn, part_path, out, name, mirror=True, step=False):
         conn.close()
 
 
-def original_mesh(part_path):
+def original_mesh(part_path, scale=1.0):
     """The part exactly as LDraw describes it (triangles and quads), in the same
     mm / Z-up frame as the STEP output, for the side-by-side preview."""
     flat = flatten(LIB, part_path)
@@ -262,7 +265,7 @@ def original_mesh(part_path):
     if not tris:
         return None
     V = np.array(tris, dtype=float)                       # (n, 3, 3) in LDU, Y down
-    V = np.stack([V[..., 0], V[..., 2], -V[..., 1]], axis=-1) * LDU_MM   # -> mm, Z up
+    V = np.stack([V[..., 0], V[..., 2], -V[..., 1]], axis=-1) * LDU_MM * scale   # -> mm, Z up
     n = np.cross(V[:, 1] - V[:, 0], V[:, 2] - V[:, 0])
     n /= np.linalg.norm(n, axis=1)[:, None] + 1e-12
     return {"position": np.round(V.reshape(-1, 3), 3).ravel().tolist(),
@@ -281,7 +284,8 @@ def run_step(rid):
     with _convert_lock:
         ctx = mp.get_context("fork")
         parent, child = ctx.Pipe(duplex=False)
-        proc = ctx.Process(target=_step_worker, args=(child, part_path, out, name), daemon=True)
+        proc = ctx.Process(target=_step_worker, args=(child, part_path, out, name, _fits.get(rid)),
+                           daemon=True)
         proc.start()
         child.close()
         msg = None
@@ -304,7 +308,7 @@ def run_step(rid):
             "download_stl": f"/api/download/{rid}?format=stl"}
 
 
-def run_conversion(part_path, download_name, mirror=True, step=False):
+def run_conversion(part_path, download_name, mirror=True, step=False, fit=None):
     import multiprocessing as mp
     rid = uuid.uuid4().hex
     out = os.path.join(WORK, rid + ".step")
@@ -313,7 +317,8 @@ def run_conversion(part_path, download_name, mirror=True, step=False):
     with _convert_lock:
         ctx = mp.get_context("fork")
         parent, child = ctx.Pipe(duplex=False)
-        proc = ctx.Process(target=_worker, args=(child, part_path, out, download_name, mirror, step), daemon=True)
+        proc = ctx.Process(target=_worker, args=(child, part_path, out, download_name, mirror, step, fit),
+                           daemon=True)
         proc.start()
         child.close()
         msg = None
@@ -345,6 +350,7 @@ def run_conversion(part_path, download_name, mirror=True, step=False):
         f"valid={info.get('valid')}" if step else " (meshes only, no STEP)"))
     _results[rid] = (out, download_name, time.time())
     _parts[rid] = part_path
+    _fits[rid] = fit
     _cleanup()
     return {"id": rid, "download": f"/api/download/{rid}", "download_stl": f"/api/download/{rid}?format=stl",
             "download_obj": f"/api/download/{rid}?format=obj",
@@ -356,10 +362,10 @@ def run_conversion(part_path, download_name, mirror=True, step=False):
             "info": info, "mesh": msg["mesh"], "original": msg.get("original"), "smooth": msg.get("smooth")}
 
 
-def _curved_worker(conn, part_path, out, name, mirror=True):
+def _curved_worker(conn, part_path, out, name, mirror=True, fit=None):
     try:
         from .curved import curved_shape
-        shape, info = curved_shape(hires_flatten(LIB, part_path), None, symmetry=mirror)
+        shape, info = curved_shape(hires_flatten(LIB, part_path, fit), None, symmetry=mirror)
         write_step(shape, out, name)
         info["size_kb"] = os.path.getsize(out) // 1024
         conn.send({"ok": True, "info": info, "mesh": preview_mesh(shape)})
@@ -384,7 +390,8 @@ def run_curved(rid, mirror=True):
     with _convert_lock:
         ctx = mp.get_context("fork")
         parent, child = ctx.Pipe(duplex=False)
-        proc = ctx.Process(target=_curved_worker, args=(child, part_path, out, name, mirror), daemon=True)
+        proc = ctx.Process(target=_curved_worker, args=(child, part_path, out, name, mirror, _fits.get(rid)),
+                           daemon=True)
         proc.start()
         child.close()
         msg = parent.recv() if parent.poll(TIMEOUT) else None
@@ -417,6 +424,7 @@ def _cleanup(max_age=3600):
         if now - t > max_age:
             _results.pop(rid, None)
             _parts.pop(rid, None)
+            _fits.pop(rid, None)
             for p in [path] + [os.path.splitext(path)[0] + e for e in (".stl", ".obj", "-smooth.stl", "-smooth.obj", ".usda", "-curved.step", ".credits.txt")]:
                 try:
                     os.remove(p)
@@ -431,6 +439,10 @@ def _cleanup(max_age=3600):
             _jobs.pop(jid, None)
             if job.get("out"):
                 shutil.rmtree(job["out"], ignore_errors=True)
+    for tid, (out, _, t) in list(_fit_tests.items()):
+        if now - t > 3 * max_age:
+            _fit_tests.pop(tid, None)
+            shutil.rmtree(out, ignore_errors=True)
 
 
 # ------------------------------------------------------------------ whole models
@@ -439,8 +451,9 @@ _jobs = {}       # id -> status dict
 WORKERS = int(os.environ.get("PRINTMYBRICKS_WORKERS", "0")) or None   # None: number of CPUs (max 8)
 
 
-def load_model_upload(filename, content, data_b64=None):
+def load_model_upload(filename, content, data_b64=None, credit=None):
     from .assembly import load_model, parts_list, load_colours, problems, write_parts_xlsx
+    from .credits import _licence_name, _has_credit
     name = os.path.basename((filename or "model.ldr").replace("\\", "/"))
     if not SAFE_NAME.match(name):
         # keep the extension (it says .zmbx or .ldr) and the readable part of the name:
@@ -471,6 +484,9 @@ def load_model_upload(filename, content, data_b64=None):
         raise RuntimeError("no parts found in this file" + (
             f" (missing: {', '.join(sorted(model.missing)[:20])})" if model.missing else ""))
     model.source_info = info
+    if credit:                       # e.g. set number and source of an OMR model
+        model.credit.update(credit)
+        model.title = credit.get("title") or model.title
     mid = uuid.uuid4().hex
     _models[mid] = (path, model, os.path.splitext(name)[0], time.time())
     colours = load_colours(LIB)
@@ -482,9 +498,26 @@ def load_model_upload(filename, content, data_b64=None):
             "instances": len(model.instances), "unique": len({i.path for i in model.instances}),
             "colours": len({i.color for i in model.instances}),
             "missing": sorted(model.missing), "warnings": model.warnings, "mecabricks": meca,
+            "credit": ({**model.credit, "licence": _licence_name(model.credit["license"]) if model.credit.get("license") else ""}
+                       if _has_credit(model.credit) else None),
             "problems": problems(model, colours),
             "source_url": f"/api/model/source/{mid}/{name}" if meca else None,
             "xlsx_url": f"/api/model/source/{mid}/{xlsx_name}"}
+
+
+def omr_dir():
+    # the OMR set list is kept with the library updates when /data is a volume
+    return DATA if os.path.ismount(DATA) else WORK
+
+
+def omr_credit(body):
+    """Set number, name and source of a model chosen in the OMR search (for the credits)."""
+    from . import omr
+    file_name = str(body.get("file") or "")
+    set_no, set_name, title = (str(body.get(k) or "")[:120] for k in ("set", "set_name", "title"))
+    full = " ".join(x for x in (set_no, set_name) if x)
+    return {"title": full + (f" - {title}" if title and title != "Main Model" else ""), "set": full,
+            "source": f"LDraw.org Official Model Repository, {omr.BASE}/library/omr/{urllib.parse.quote(file_name)}"}
 
 
 def _run_model_job(jid, mid, plate, gap, clearance, shape, split):
@@ -513,6 +546,125 @@ def _run_model_job(jid, mid, plate, gap, clearance, shape, split):
         log(f"  model {name}: failed: {e}")
 
 
+def _fit_from(body):
+    """The fit (clearance.py) of a request: body["fit"] (per feature + scale), or the
+    old two values body["stud"] and body["hole"]."""
+    from .clearance import normalize
+    try:
+        if isinstance(body.get("fit"), dict):
+            return normalize(body["fit"])
+        return normalize((float(body.get("stud", 0) or 0), float(body.get("hole", 0) or 0)))
+    except ValueError as e:
+        raise RuntimeError(str(e))
+
+
+# Fit profiles and saved printers are kept on the server, so every browser sees the same
+# ones. They live in DATA (the /data volume when it is mounted), next to the library updates.
+_store_lock = threading.Lock()
+
+
+def _num(v, lo, hi, default=0.0):
+    try:
+        v = float(v if v is not None else default)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, v)) if v == v else default
+
+
+def _clean_fit(fit):
+    from .clearance import KEYS
+    return {k: round(_num(fit.get(k, 0) or 0, -5.0, 5.0), 3) for k in KEYS}
+
+
+def _clean_printer(p):
+    """A saved printer: name, build plate size (mm) and the name of its fit profile.
+    Printers saved before fit profiles had two numbers (stud, hole): the page turns those
+    into a profile, so they are kept as they are."""
+    size = p.get("size")
+    if not (isinstance(size, list) and len(size) == 3):
+        return None
+    clean = {"name": str(p.get("name") or "My printer").strip()[:60] or "My printer",
+             "size": [round(_num(n, 1, 5000, 256), 1) for n in size]}
+    if p.get("fit"):
+        clean["fit"] = str(p["fit"])[:60]
+    for k in ("stud", "hole"):
+        if p.get(k):
+            clean[k] = round(_num(p[k], -5.0, 5.0), 3)
+    return clean
+
+
+# kind -> (file, what the items are called in replies, checker, most items)
+STORES = {
+    "fit": ("fit-profiles.json", "profiles", _clean_fit, 500),
+    "printers": ("printers.json", "printers", _clean_printer, 200),
+}
+
+
+def _read_store(kind):
+    file, key = STORES[kind][:2]
+    try:
+        with open(os.path.join(DATA, file), encoding="utf-8") as f:
+            items = json.load(f).get(key)
+        return items if isinstance(items, dict) else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def load_store(kind):
+    with _store_lock:
+        items = _read_store(kind)
+    return {STORES[kind][1]: items, "persistent": os.path.ismount(DATA) if os.path.isdir(DATA) else False}
+
+
+def update_store(kind, body):
+    """Apply a browser's changes: body["set"] = {name or id: item} and body["delete"] = [keys].
+    Only what changed is sent, so browsers open at the same time don't undo each other."""
+    file, key, check, most = STORES[kind]
+    if not isinstance(body, dict):
+        raise RuntimeError("expected {set: {...}, delete: [...]}")
+    put, drop = body.get("set") or {}, body.get("delete") or []
+    if not isinstance(put, dict) or not isinstance(drop, list):
+        raise RuntimeError("expected {set: {...}, delete: [...]}")
+    with _store_lock:
+        items = _read_store(kind)
+        for name in drop:
+            items.pop(str(name), None)
+        for name, item in put.items():
+            name = str(name).strip()[:60]
+            item = check(item) if isinstance(item, dict) else None
+            if name and item is not None:
+                items[name] = item
+        if len(items) > most:
+            raise RuntimeError(f"too many {key} ({most} at most)")
+        os.makedirs(DATA, exist_ok=True)
+        path = os.path.join(DATA, file)
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({key: items}, f, indent=1)
+        os.replace(path + ".tmp", path)
+    return {key: items}
+
+
+_fit_tests = {}                     # id -> (output folder, summary, created)
+
+
+def make_fit_test(body):
+    """The fit gauge strips (fittest.py) for the current fit profile; a few seconds."""
+    from .fittest import make_fit_test as make, DEFAULT_ROWS, DEFAULT_STEP
+    fit = _fit_from(body)
+    plate = (float(body.get("plate_x", 256) or 256), float(body.get("plate_y", 256) or 256))
+    rows = [r for r in (body.get("rows") or []) if isinstance(r, str)] or None
+    tid = uuid.uuid4().hex
+    out = os.path.join(WORK, "fittest-" + tid)
+    with _convert_lock:
+        res = make(LIB, out, fit, rows or DEFAULT_ROWS, int(body.get("cells", 5) or 5),
+                   float(body.get("step", DEFAULT_STEP) or DEFAULT_STEP), plate,
+                   partners=body.get("partners") is True, shape=str(body.get("shape") or "mesh"))
+    _cleanup()
+    _fit_tests[tid] = (out, res, time.time())
+    log(f"Fit gauges: {len(res['rows'])} strips of {res['cells']} cells in {res['seconds']} s")
+    return {**res, "download": f"/api/fittest/{tid}"}
+
+
 def start_model_job(body):
     mid = str(body.get("id", ""))
     if mid not in _models:
@@ -521,9 +673,7 @@ def start_model_job(body):
     if min(plate) < 10:
         raise RuntimeError("the build plate must be at least 10 mm in each direction")
     gap = max(0.5, float(body.get("gap", 3)))
-    clearance = (float(body.get("stud", 0) or 0), float(body.get("hole", 0) or 0))
-    if max(abs(clearance[0]), abs(clearance[1])) > 1:
-        raise RuntimeError("clearance above 1 mm is not sensible; use tenths of a mm, e.g. 0.1")
+    clearance = _fit_from(body)
     _cleanup()
     jid = uuid.uuid4().hex
     _jobs[jid] = {"state": "queued", "done": 0, "total": 0, "current": None, "created": time.time()}
@@ -571,6 +721,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+        elif url.path in ("/theme.css", "/theme.js", "/zoom.js"):    # shared look and 3D zoom of every page
+            with open(os.path.join(HERE, "static", url.path[1:]), "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/css" if url.path.endswith(".css") else "text/javascript")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
         elif url.path.startswith("/vendor/") and url.path.endswith(".js"):
             path = os.path.join(HERE, "static", "vendor", os.path.basename(url.path))
             if not os.path.isfile(path):
@@ -583,6 +741,23 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+        elif url.path in ("/fit", "/fit.html", "/fit.js"):
+            # fit profiles and the fit gauge strips; fit.js: the profile picker of every page
+            js = url.path.endswith(".js")
+            with open(os.path.join(HERE, "static", "fit.js" if js else "fit.html"), "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript" if js else "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        elif url.path.startswith("/api/fittest/"):
+            entry = _fit_tests.get(url.path.rsplit("/", 1)[-1])
+            if not entry:
+                return self._json({"error": "fit gauges expired, make them again"}, 404)
+            out, res, _ = entry
+            return self._send_zip(os.path.join(out, res["file"]), res["file"],
+                                  os.path.join(out, res["credits"]))
         elif url.path in ("/model", "/model.html", "/report", "/review", "/review/"):
             # /report: mark problems on parts and make a report for an AI (/review is an old name for it).
             page = "model.html" if url.path.startswith("/model") else "report.html"
@@ -593,11 +768,38 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+        elif url.path == "/api/omr/search":
+            from . import omr
+            q = (parse_qs(url.query).get("q") or [""])[0][:80]
+            try:
+                hits = omr.search(omr_dir(), q)
+            except Exception as e:
+                return self._json({"error": f"Could not reach ldraw.org: {e}"}, 502)
+            return self._json({"sets": hits})
+        elif url.path.startswith("/api/omr/set/"):
+            from . import omr
+            sid = url.path.rsplit("/", 1)[-1]
+            if not sid.isdigit():
+                return self._json({"error": "bad set id"}, 400)
+            try:
+                return self._json(omr.set_models(int(sid)))
+            except Exception as e:
+                return self._json({"error": f"Could not reach ldraw.org: {e}"}, 502)
         elif url.path.startswith("/api/model/job/"):
             job = _jobs.get(url.path.rsplit("/", 1)[-1])
             if not job:
                 return self._json({"error": "unknown job"}, 404)
             self._json({k: v for k, v in job.items() if k != "out"})
+        elif url.path.startswith("/api/model/preview/"):
+            # quick look at the whole model right after opening it (LDraw's own shapes)
+            from .assembly import quick_preview
+            m = _models.get(url.path.rsplit("/", 1)[-1])
+            if not m:
+                return self._json({"error": "model expired, open it again"}, 404)
+            try:
+                return self._json(quick_preview(LIB, m[1]))
+            except Exception as e:
+                return self._json({"error": f"Preview failed: {e}"}, 500)
         elif url.path.startswith("/api/model/source/"):
             # the .mpd made from a Mecabricks model, to open in LeoCAD, Studio or Blender
             parts = url.path.split("/")
@@ -641,6 +843,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+        elif url.path in ("/api/fit/profiles", "/api/printers"):
+            return self._json(load_store("fit" if url.path == "/api/fit/profiles" else "printers"))
         elif url.path == "/api/log":
             self._json({"lines": LOG_LINES[-150:]})
         elif url.path == "/api/library":
@@ -669,7 +873,7 @@ class Handler(BaseHTTPRequestHandler):
                 path = os.path.splitext(path)[0] + suffix
             if ext == "usd" and not os.path.isfile(path) and _parts.get(rid):
                 try:
-                    write_usd(blender_cage(hires_flatten(LIB, _parts[rid])), path, os.path.splitext(name)[0])
+                    write_usd(blender_cage(hires_flatten(LIB, _parts[rid], _fits.get(rid))), path, os.path.splitext(name)[0])
                 except Exception as e:
                     return self._json({"error": f"USD failed: {e}"}, 500)
             if not os.path.isfile(path):
@@ -730,6 +934,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(run_curved(str(body.get("id", "")), body.get("mirror", True) is not False))
             except Exception as e:
                 return self._json({"error": f"Curved STEP failed: {e}"}, 500)
+        if url.path in ("/api/fit/profiles", "/api/printers"):
+            kind = "fit" if url.path == "/api/fit/profiles" else "printers"
+            if length > 1024 * 1024:
+                return self._json({"error": "too much data"}, 413)
+            try:
+                return self._json(update_store(kind, json.loads(self.rfile.read(length) or b"{}")))
+            except Exception as e:
+                return self._json({"error": f"Could not save the {STORES[kind][1]}: {e}"}, 400)
+        if url.path == "/api/fittest":
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+                return self._json(make_fit_test(body))
+            except Exception as e:
+                return self._json({"error": f"Fit test failed: {e}"}, 400)
         if url.path in ("/api/model/load", "/api/model/export"):
             if length > 80 * 1024 * 1024:       # Mecabricks files carry meshes: can be big
                 return self._json({"error": "file too large"}, 413)
@@ -737,6 +955,16 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(length) or b"{}")
                 if url.path == "/api/model/export":
                     return self._json(start_model_job(body))
+                if isinstance(body.get("omr"), dict):
+                    # a set picked in the OMR search: download it from ldraw.org now
+                    from . import omr
+                    fn = str(body["omr"].get("file") or "")
+                    try:
+                        content = omr.download(fn)
+                    except OSError as e:
+                        raise RuntimeError(f"could not download {fn} from ldraw.org: {e}")
+                    log(f"OMR: downloaded {fn} ({len(content) // 1024} KB)")
+                    return self._json(load_model_upload(fn, content, credit=omr_credit(body["omr"])))
                 return self._json(load_model_upload(body.get("filename"), body.get("content") or "",
                                                     body.get("data_b64")))
             except Exception as e:
@@ -752,6 +980,10 @@ class Handler(BaseHTTPRequestHandler):
         mirror = body.get("mirror", True) is not False
         step = body.get("step") is True
         try:
+            fit = _fit_from(body)
+        except RuntimeError as e:
+            return self._json({"error": str(e)}, 400)
+        try:
             if body.get("content") is not None:          # uploaded file
                 name = os.path.basename(body.get("filename") or "upload.dat")
                 if not SAFE_NAME.match(name):
@@ -760,7 +992,7 @@ class Handler(BaseHTTPRequestHandler):
                 path = os.path.join(d, name)
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(body["content"])
-                result = run_conversion(path, name, mirror, step)
+                result = run_conversion(path, name, mirror, step, fit)
             else:                                          # library part
                 part = (body.get("part") or "").strip()
                 if not part or not SAFE_NAME.match(part):
@@ -769,7 +1001,7 @@ class Handler(BaseHTTPRequestHandler):
                     part += ".dat"
                 if LIB.find(part) is None:
                     return self._json({"error": f"{part} not found in the LDraw library"}, 404)
-                result = run_conversion(part, part, mirror, step)
+                result = run_conversion(part, part, mirror, step, fit)
         except Exception as e:  # report conversion problems to the page
             return self._json({"error": f"Conversion failed: {e}"}, 500)
         self._json(result)

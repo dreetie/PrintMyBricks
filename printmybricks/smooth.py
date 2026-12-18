@@ -204,7 +204,7 @@ def blender_cage(flat, fold_deg=40.0):
     Subdivision Surface modifier then gives nearly the same surface as the smooth STL,
     while the mesh stays light enough to edit (4 triangles per LDraw triangle)."""
     V, T, C, _ = loop_subdivide(*triangle_cage(flat, fold_deg), tips=True)
-    return V, T, C | flat_creases(V, T, C)
+    return V * flat.print_scale, T, C | flat_creases(V, T, C)
 
 
 def triangle_cage(flat, fold_deg=40.0, follow_min_deg=None):
@@ -504,6 +504,7 @@ def write_smooth(flat, base, name="part", levels=3, mirror=True):
     axis = None
     if mirror:
         V, T, axis = mirror_smooth(V, T, cage[0])
+    V = V * flat.print_scale                         # print scale (clearance.py)
     write_smooth_stl(V, T, base + "-smooth.stl", name)
     write_smooth_obj(V, T, base + "-smooth.obj", name)
     preview = {"position": np.round(_to_mm_zup(V), 3).ravel().tolist(), "index": T.ravel().tolist()}

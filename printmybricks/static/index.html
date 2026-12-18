@@ -94,10 +94,12 @@
   ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 8px; }
   ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 </style>
+<link rel="stylesheet" href="/theme.css">
+<script src="/theme.js"></script>
 </head>
 <body>
-<nav class="tabs" aria-label="Sections"><a href="/" aria-current="page">Single parts</a><a href="/model">Models</a><a href="/report">Report problems</a><span style="order:99;margin-left:auto;align-self:center;padding:6px 0;font:12px/1.3 system-ui,sans-serif;color:var(--muted)" title="This is an independent project for personal use, not for selling copies of parts.">Unofficial tool for LEGO&reg;-compatible parts. LEGO&reg; is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this project.</span></nav>
-<header><h1>PrintMyBricks</h1><span>Pick a part, check the preview, save the smooth STL for printing (or a STEP for CAD).</span></header>
+<nav class="tabs" aria-label="Sections"><a href="/" aria-current="page">Single parts</a><a href="/model">Models</a><a href="/fit">Fit</a><a href="/report">Report problems</a><span style="order:99;margin-left:auto;align-self:center;padding:6px 0;font:12px/1.3 system-ui,sans-serif;color:var(--muted)" title="This is an independent project for personal use, not for selling copies of parts.">Unofficial tool for LEGO&reg;-compatible parts. LEGO&reg; is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this project.</span></nav>
+<header><h1>Part to 3D print</h1><span>Pick a part, check the preview, save the smooth STL for printing (or a STEP for CAD).</span></header>
 <main>
   <aside>
     <section>
@@ -120,6 +122,10 @@
         <input id="optStep" type="checkbox"> Also make the STEP file (CAD, slower)</label>
       <label class="check" title="The smooth part as a CAD solid with NURBS surfaces. Takes a minute or two.">
         <input id="optCurved" type="checkbox"> Also make the smooth STEP (curved, slow)</label>
+    </section>
+    <section>
+      <h2>Fit and scale</h2>
+      <div id="fitPicker"></div>
     </section>
     <section>
       <h2>2. Result</h2>
@@ -169,6 +175,8 @@
   </div>
 </main>
 
+<script src="/fit.js"></script>
+<script>PMBFit.mount(document.getElementById("fitPicker"));</script>
 <script>
   // keep settings saved under the project's old name (one-time copy, old keys are left alone)
   try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i);
@@ -248,13 +256,13 @@ async function convert(payload, label) {
   setStatus(`<span class="spinner"></span>Converting ${escapeHtml(label)}… (large parts can take a minute)`);
   busyShow(`Converting ${label.replace(/\.(dat|ldr)$/i, "")}…`, ($("optStep").checked ? "STEP file and smooth STL" : "Smooth STL, OBJ and USD (no STEP)") + ". Large parts can take a minute");
   try {
-    const res = await fetch("/api/convert", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, mirror: $("mirror").checked, step: $("optStep").checked }) });
+    const res = await fetch("/api/convert", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, mirror: $("mirror").checked, step: $("optStep").checked, fit: PMBFit.current() }) });
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || res.statusText);
     showResult(r);
     $("reportLink").hidden = !payload.part;
     if (payload.part) $("reportLink").firstElementChild.href = "/report?add=" + encodeURIComponent(payload.part);
-    remember({ part: label, options: { mirror: $("mirror").checked, step: $("optStep").checked, uploaded: !payload.part }, info: r.info });
+    remember({ part: label, options: { mirror: $("mirror").checked, step: $("optStep").checked, uploaded: !payload.part, fit: PMBFit.current() }, info: r.info });
     if ($("optCurved").checked) setTimeout(() => $("makeCurved").click(), 0);
   } catch (e) {
     const lost = e instanceof TypeError;   // network error: the server stopped or is unreachable
@@ -425,6 +433,7 @@ const viewer = (async () => {
   try {
     const THREE = await import("three");
     const { OrbitControls } = await import("three-orbit");
+    const { wheelZoom, zoomLimits } = await import("/zoom.js");
     function makePane(host) {
       const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
       renderer.setPixelRatio(window.devicePixelRatio);
@@ -433,6 +442,7 @@ const viewer = (async () => {
       const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 5000);
       camera.up.set(0, 0, 1);
       const controls = new OrbitControls(camera, renderer.domElement);
+      wheelZoom(controls, host);
       scene.add(new THREE.HemisphereLight(0xffffff, 0x777777, 1.6));
       const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(1, -1.5, 2); scene.add(sun);
       const pane = { renderer, scene, camera, controls, objs: [] };
@@ -482,6 +492,7 @@ const viewer = (async () => {
         pane.controls.target.copy(sphere.center);
         pane.camera.position.copy(sphere.center).add(new THREE.Vector3(1, -1.4, 1).normalize().multiplyScalar(sphere.radius * 3.8));
         pane.camera.near = sphere.radius / 100; pane.camera.far = sphere.radius * 100; pane.camera.updateProjectionMatrix();
+        zoomLimits(pane.controls, sphere.radius);
         pane.controls.update();
       }
     }
@@ -503,6 +514,7 @@ const viewer = (async () => {
           const a = panes[0], b = panes[2];
           b.camera.position.copy(a.camera.position); b.camera.quaternion.copy(a.camera.quaternion);
           b.controls.target.copy(a.controls.target); b.camera.near = a.camera.near; b.camera.far = a.camera.far;
+          b.controls.minDistance = a.controls.minDistance; b.controls.maxDistance = a.controls.maxDistance;
           b.camera.updateProjectionMatrix(); b.controls.update();
         }
         $("empty").hidden = true;

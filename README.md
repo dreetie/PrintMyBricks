@@ -37,7 +37,7 @@ Open **http://localhost:8080** and stop it with Ctrl+C. Docker works with the sa
 
 * **The parts library.** The build downloads the official LDraw library (and the unofficial one, used for models)
   into the image. The **Update library** button on the page fetches the newest one.
-* **The `/data` volume** keeps library updates and the cache of converted model parts between runs. Without
+* **The `/data` volume** keeps library updates, fit profiles, saved printers and the cache of converted model parts between runs. Without
   `-v printmybricks-data:/data` everything still works, but updates and the cache last only until the container stops.
 * **Your own library** (for example LeoCAD's unzipped `library.bin`, or an LDraw `complete.zip`): add
   `-v /path/to/ldraw:/ldraw:ro,Z`.
@@ -53,7 +53,7 @@ podman start printmybricks
 
 After a rebuild, remove it with `podman rm -f printmybricks` and create it again.
 
-## The three tabs
+## The tabs
 
 ### Single parts
 
@@ -80,28 +80,32 @@ top of this page shows this tab.
 
 ### Models
 
-Drop an LDraw model (`.ldr` or `.mpd` from LeoCAD, Studio, LDCad, …) or a Mecabricks model (`.zmbx`).
+Drop an LDraw model (`.ldr` or `.mpd` from LeoCAD, Studio, LDCad, …) or a Mecabricks model (`.zmbx`), or find an
+official LEGO set with the search field at the top: it searches the
+[LDraw Official Model Repository](https://library.ldraw.org/omr) (OMR) by set number or name. Nothing is bundled: the
+set list (kept for a week) and the model you pick are downloaded from ldraw.org when you ask for them. Sets with more
+than one model (alternate builds) let you pick one. Not every set has an OMR model yet.
 
 ![Models tab: parts list with colours and the model in 3D](docs/models.png)
 
 1. **Parts list** with counts and colours. Submodels are followed, "~Moved to" parts are listed as their new number,
    and files that only place other parts (a minifig torso with arms and hands) are split into those parts.
+   The whole model shows up in the 3D view straight away, as a quick preview with LDraw's own shapes.
 2. **Each different part is converted once**, however often and in however many colours the model uses it, several
    at a time.
 3. **Shape.** *Auto* (the default) smooths only parts meant to be round (boilers, wheels, round bricks, curved
    slopes, helmets) and keeps bricks and plates fast; for vehicles and trains this looks like *Smooth* at a fraction of
    the time and file size. *Fast mesh* is LDraw's own shape with fine circles, closed for printing, well under a
    second per part. *Smooth* rounds every part. *STEP solid* uses the CAD conversion and is slow.
-4. **Printer.** Pick a printer (Bambu, Prusa, Creality, Snapmaker U1, …) or type the plate size, then **Make 3MF
-   files**. You get one 3MF per colour with the parts studs up and centred, split over several plates when needed.
+4. **Printer.** Pick a printer (Bambu Lab, Prusa, Creality, Elegoo, Anycubic, Snapmaker, Qidi, Sovol, Flashforge,
+   Voron) or type the plate size. *Save as my printer* keeps the size and your fit profile under your own name in
+   the app (the `/data` volume), so you set them up once and every browser has them. Then press **Convert**. You get one 3MF per colour with the parts studs up and centred, split over several plates when needed.
    *One file per colour, arrange in slicer* puts all parts of a colour in one file instead: open it in Orca Slicer,
    Bambu Studio or Snapmaker Orca and use *Arrange all objects*, which adds as many plates as needed. There's also an
    all-colours 3MF of the model as built, the parts list (CSV and Excel) and the credits. **Download all** gives a zip;
    a single 3MF also downloads as a zip, with the credits file next to it.
-5. **Fit.** Tune fit in your slicer first (X-Y hole and contour compensation, elephant foot). When studs and holes
-   need a different fit, *Studs, pins, tubes thinner by* and *Pin holes, tube insides wider by* change the round LEGO
-   connections themselves (3.2, 4.8 and 6.4 mm cylinders) and leave walls and other round shapes alone. Both default
-   to 0; a good first try is 0.1 and 0.2.
+5. **Fit and scale.** Pick a fit profile and a print scale (see [Fit](#fit)). Tune fit in your slicer first (X-Y
+   hole and contour compensation, elephant foot).
 
 In the 3D view, hover over a part to see its number; click to copy it.
 
@@ -111,6 +115,35 @@ the LDraw part in every right-angle orientation, which also catches wrong matche
 table. Parts that aren't in LDraw keep Mecabricks' own mesh, so the model is complete. Under the model the page lists
 what was not found or needs a look, and **Download parts list (Excel)** has the same. **Download as LDraw (.mpd)**
 gives the converted model for LeoCAD, Studio or Blender.
+
+### Fit
+
+Printed studs and pins come out a little too fat and holes a little too small, and every printer and filament is
+different. The **Fit** tab keeps fit profiles, one value per kind of connection: studs, tubes (under
+bricks), bars, bar holes (hollow studs), Technic pins, pin holes, axles and axle holes. Each value is a change of
+diameter in mm (positive: thinner studs, pins and axles, wider holes). The profile you pick there is used on every tab.
+The app keeps the profiles in the `/data` volume, so every browser that opens it sees the same ones; which profile is
+picked and the print scale stay with each browser. Without the volume they last until the container stops.
+
+To find the values, print the **fit gauges**: one strip per kind of connection, made of a few cells in one piece
+(plates and Technic bricks side by side, axles standing on a comb, beams on a rail). Only that connection changes from
+cell to cell; cell 1 is at the arrow and is the tightest. Each arrow carries a raised letter (A, B, C, ...), and the Fit
+tab shows a top view of the plate that says which strip and which partner piece is which. Try every cell with real LEGO® parts, choose the best cell
+per strip, **Use my picks** and save the profile. **Finer round** makes new strips around your picks with half the
+step. No LEGO at hand, or printed parts that must fit each other? Choose *Other printed parts* and partner pieces
+(made with the profile as it is) are printed next to each strip. Only the pin, bar and axle strips are then on by
+default: for printed parts the sum of a pin and its hole is what counts, and testing both sides at once makes them chase
+each other. The gauges can be made at any print scale and with the
+same shapes as a model export (fast mesh, auto, smooth), to check the fit of scaled or smoothed prints. A **fit code**
+copies a profile as text, to keep or share it. **Download .json** saves the active profile with its name (also for the
+command line), **Back up all profiles** saves every profile in one file, and **Import .json** reads either kind back
+in. Importing never overwrites a profile: one with the same name and other values is added as "Name (2)".
+
+**Print scale** makes prints bigger or smaller (for example 120% for a larger model). The clearances stay the same in
+real millimetres, so a profile keeps working at any scale.
+
+Only the LEGO connections themselves change: the 3.2, 4.8 and 6.4 mm cylinders made of LDraw's circle primitives and
+LDraw's axle primitives. Walls, clips, ball joints, hinges and other round shapes stay as they are.
 
 ### Report problems
 
@@ -144,14 +177,16 @@ Where things live:
 
 | File | What it does |
 |---|---|
-| `printmybricks/web.py`, `static/*.html` | Web server and the three tabs |
+| `printmybricks/web.py`, `static/*.html` | Web server and the tabs (`fit.js`: fit profiles, kept by the server) |
 | `parser.py`, `library.py` | Reading LDraw files and finding parts |
 | `smooth.py`, `closing.py`, `declutter.py` | Smooth STL: subdivision, closing gaps, ignoring prints |
 | `builder.py`, `solidify.py` | STEP solid (OpenCASCADE) |
 | `curved.py` | Smooth STEP with NURBS surfaces |
 | `meshexport.py` | OBJ, USD and STL writers |
-| `assembly.py`, `clearance.py`, `xlsx.py` | Models tab: 3MF per colour, stud/hole fit, Excel list |
+| `assembly.py`, `xlsx.py` | Models tab: 3MF per colour, Excel list |
+| `clearance.py`, `fittest.py` | Fit per kind of connection, print scale, the fit gauge strips |
 | `mecabricks.py` | Mecabricks import |
+| `omr.py` | Models tab: search and download sets from the LDraw Official Model Repository |
 | `libupdate.py`, `credits.py` | Library updates, licence credits |
 
 ## Command line (optional)
@@ -164,12 +199,14 @@ podman run --rm -v "$PWD":/out:Z printmybricks python -m printmybricks.cli 3001.
 
 The single-part command line always writes the STEP file (unlike the web page). Add `--smooth` for the smooth
 STL/OBJ (`--smooth 4` for one more subdivision level), `--stl` (STL from the STEP), `--obj` (quad OBJ), `--usd`,
-`--curved` (smooth STEP), `--no-mirror`, `--stud-clearance` / `--hole-clearance`. Each part prints one JSON line with
-the result.
+`--curved` (smooth STEP), `--no-mirror`, `--scale 1.2`, `--fit profile.json` (downloaded from the Fit tab) or
+`--fit stud=0.1 --fit pinhole=0.15`, and `--stud-clearance` / `--hole-clearance` (everything at once). Each part prints
+one JSON line with the result.
 
 Whole models: `python -m printmybricks.assembly model.mpd --plate 256x256x256 -o out` (add `--shape
-mesh|auto|solid|smooth`, `--one-file`, `--gap 3`, `--stud-clearance 0.1 --hole-clearance 0.2`, or `--list` for only
-the parts list). Mecabricks: `python -m printmybricks.mecabricks model.zmbx` writes an `.mpd` and the report.
+mesh|auto|solid|smooth`, `--one-file`, `--gap 3`, `--fit` and `--scale` as above, or `--list` for only the parts list).
+Fit gauges: `python -m printmybricks.fittest -o out --fit profile.json` (`--rows`, `--cells 5`, `--step 0.06`, `--partners`, `--scale`, `--shape`).
+Mecabricks: `python -m printmybricks.mecabricks model.zmbx` writes an `.mpd` and the report.
 
 Without a container, Python 3.10+ works too: `pip install -e .`, then `printmybricks 3001.dat -l /path/to/ldraw -o out`.
 
@@ -209,6 +246,7 @@ The repository holds only code: the data and libraries below are downloaded when
 | [NumPy](https://numpy.org), [SciPy](https://scipy.org), [NetworkX](https://networkx.org) | BSD | geometry |
 | [three.js](https://threejs.org) | MIT | 3D previews in the browser |
 | [Rebrickable](https://rebrickable.com) element list | Rebrickable's terms | matching renumbered Mecabricks parts |
+| [LDraw Official Model Repository](https://library.ldraw.org/omr) models | CC BY 4.0 (older ones CC BY 2.0) | sets found with the Models search, downloaded when picked |
 | Mecabricks meshes | belong to Mecabricks and the model's author | only taken from the `.zmbx` you open yourself |
 
 **LDraw credits.** A mesh or CAD model converted from the LDraw library counts as an adaptation under CC BY. Every
@@ -218,6 +256,10 @@ listing the authors and licence of every library file used and what the converte
 you share or publish a part. A short credit line is also written into every exported file where the format has room for
 it: the STEP header, the 3MF metadata (Designer, Copyright, LicenseTerms), a comment in OBJ and USD files and the
 80-byte STL header.
+
+**Model credits.** When the model file names its author or licence (`0 Author:` and `0 !LICENSE` lines, as every OMR
+model does), the credits file and the 3MF metadata (Description) also credit the model: its author, licence and, for an
+OMR set, the set and the ldraw.org address it came from.
 
 **Mecabricks.** Parts that aren't in LDraw keep the mesh from your `.zmbx` file and end up in the `.mpd` and 3MF files
 you export. Use those for yourself and don't publish them.
