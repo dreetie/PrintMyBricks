@@ -20,7 +20,10 @@ The focus is **fast, smooth, printable parts**:
   slower (seconds to minutes per part), so they are only made when you ask.
 * **Blender.** A quad OBJ, a smooth OBJ and a USD file with the hard edges already creased and a Subdivision modifier on.
 
-Everything runs locally in a container with a simple web page. Nothing is sent anywhere.
+Everything runs locally in a container with a simple web page: four tabs (Single parts, Models, Fit and Report
+problems) in a dark theme, with a light one a click away (the sun button at the top right; your browser remembers it).
+Nothing of yours is sent anywhere. The app only downloads: a library update or an OMR set from ldraw.org when you ask,
+and a part that's missing from your library from a public LDraw mirror.
 
 ## Run it with Podman
 
@@ -64,6 +67,7 @@ top of this page shows this tab.
   In the STEP view grey faces are flat and blue faces are true curves.
 * **Save smooth STL** for 3D printing. Printed parts (a helmet with stripes, a head with a face) come out as smooth
   as the plain part: the print is ignored. **Save smooth OBJ** is the same shape as quads.
+* **Fit and scale.** Pick a fit profile and a print scale (see [Fit](#fit)); every download of the part uses them.
 * **Mirror symmetric parts** (on by default) builds a mirror-symmetric part from one half, so both sides are exactly
   alike. LDraw often builds the two sides slightly differently. Parts that aren't symmetric are left as they are.
 * **Blender.** **Save USD (Blender)** is the easiest way in and needs no add-on: *File > Import > Universal Scene
@@ -86,7 +90,7 @@ official LEGO set with the search field at the top: it searches the
 set list (kept for a week) and the model you pick are downloaded from ldraw.org when you ask for them. Sets with more
 than one model (alternate builds) let you pick one. Not every set has an OMR model yet.
 
-![Models tab: parts list with colours and the model in 3D](docs/models.png)
+![Models tab: a set found in the LDraw Official Model Repository, its parts list with colours and a quick 3D preview](docs/models.png)
 
 1. **Parts list** with counts and colours. Submodels are followed, "~Moved to" parts are listed as their new number,
    and files that only place other parts (a minifig torso with arms and hands) are split into those parts.
@@ -125,6 +129,8 @@ diameter in mm (positive: thinner studs, pins and axles, wider holes). The profi
 The app keeps the profiles in the `/data` volume, so every browser that opens it sees the same ones; which profile is
 picked and the print scale stay with each browser. Without the volume they last until the container stops.
 
+![Fit tab: the gauge strips on the build plate and the best cell picked per strip](docs/fit.png)
+
 To find the values, print the **fit gauges**: one strip per kind of connection, made of a few cells in one piece
 (plates and Technic bricks side by side, axles standing on a comb, beams on a rail). Only that connection changes from
 cell to cell; cell 1 is at the arrow and is the tightest. Each arrow carries a raised letter (A, B, C, ...), and the Fit
@@ -135,7 +141,7 @@ step. No LEGO at hand, or printed parts that must fit each other? Choose *Other 
 default: for printed parts the sum of a pin and its hole is what counts, and testing both sides at once makes them chase
 each other. The gauges can be made at any print scale and with the
 same shapes as a model export (fast mesh, auto, smooth), to check the fit of scaled or smoothed prints. A **fit code**
-copies a profile as text, to keep or share it. **Download .json** saves the active profile with its name (also for the
+copies a profile as text, to keep or share it; paste one and press **Add** to bring it in. **Download .json** saves the active profile with its name (also for the
 command line), **Back up all profiles** saves every profile in one file, and **Import .json** reads either kind back
 in. Importing never overwrites a profile: one with the same name and other values is added as "Name (2)".
 
