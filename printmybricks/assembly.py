@@ -29,7 +29,8 @@ import numpy as np
 from .builder import LDU_MM
 from .credits import ATTRIBUTION
 
-CACHE_VERSION = "4"            # bump when the mesh making changes
+CACHE_VERSION = "5"            # bump when the mesh making changes
+PAINT_FILE = ".paint5.pkl"     # print colours next to a cached mesh; rename when painting changes
 # LDraw (x, y down, z) in LDU -> CAD (x, z, -y) in mm, Z up: the frame of the STEP/STL
 TO_CAD = np.array([[1.0, 0, 0], [0, 0, 1.0], [0, -1.0, 0]])
 FROM_CAD = TO_CAD.T
@@ -536,21 +537,58 @@ def _closed_fallback(lib, path, close=True, clearance=None):
                   "files": sorted(flat.files)}
 
 
-def _mesh_worker(conn, lib, path, clearance, shape_kind, out):
+def part_paint(lib, path, V, T, clearance=None, cut=True):
+    """A part's mesh (V mm, CAD frame, print scale) with its print in colour
+    (printcolours.py): (V, T, colour per triangle), or None for a part without a print.
+    cut: cut the mesh along the print's outlines (smooth and STEP meshes); without,
+    each triangle keeps one colour (LDraw's own mesh, already cut that way)."""
+    from .parser import flatten
+    from .printcolours import Reference, cut as cut_mesh, colour_triangles, print_colours, is_painted
+    from .clearance import normalize
+    flat = flatten(lib, path)
+    if not print_colours(flat):
+        return None
+    k = LDU_MM * normalize(clearance)["scale"]
+    Vl = (np.asarray(V, float) / k) @ TO_CAD
+    ref = Reference(flat)
+    if cut:
+        Vl, T, p = cut_mesh(ref, Vl, T)
+        V = (Vl @ np.linalg.inv(TO_CAD)) * k
+    else:
+        p = colour_triangles(ref, Vl, T)
+    return (np.asarray(V, float), np.asarray(T, np.int64), p) if is_painted(p) else None
+
+
+def _own_mesh(info, shape_kind):
+    """Is this part's mesh LDraw's own (closed) triangles, not a smooth or STEP one?"""
+    kind = info.get("auto") or shape_kind
+    fallback = any("LDraw mesh" in n or "LDraw's mesh" in n for n in info.get("notes") or [])
+    return kind == "mesh" or fallback
+
+
+def _mesh_worker(conn, lib, path, clearance, shape_kind, out, want_paint=False):
     try:   # keep the CAD kernel's STEP chatter out of the progress output
         fd = os.open(os.devnull, os.O_WRONLY)
         os.dup2(fd, 1)
     except OSError:
         pass
     try:
-        try:
-            V, T, info = make_part_mesh(lib, path, clearance, shape_kind)
-        except Exception as e:
-            V, T, info = _closed_fallback(lib, path, clearance=clearance)
-            info["notes"].append(str(e)[:200])
-        np.savez_compressed(out, V=V.astype(np.float32), T=T.astype(np.int32))
-        with open(out + ".json", "w") as f:
-            json.dump(info, f, default=str)
+        if os.path.isfile(out) and os.path.isfile(out + ".json"):
+            d = np.load(out)                      # mesh cached, only the paint is new
+            V, T = d["V"].astype(float), d["T"].astype(np.int64)
+            with open(out + ".json") as f:
+                info = json.load(f)
+        else:
+            try:
+                V, T, info = make_part_mesh(lib, path, clearance, shape_kind)
+            except Exception as e:
+                V, T, info = _closed_fallback(lib, path, clearance=clearance)
+                info["notes"].append(str(e)[:200])
+            np.savez_compressed(out, V=V.astype(np.float32), T=T.astype(np.int32))
+            with open(out + ".json", "w") as f:
+                json.dump(info, f, default=str)
+        if want_paint:
+            _write_paint(out, lib, path, V, T, clearance, not _own_mesh(info, shape_kind))
         conn.send({"ok": True})
     except Exception as e:
         conn.send({"ok": False, "error": str(e)})
@@ -558,9 +596,25 @@ def _mesh_worker(conn, lib, path, clearance, shape_kind, out):
         conn.close()
 
 
+def _write_paint(out, lib, path, V, T, clearance, cut=True):
+    """The part's mesh with its print in colour (part_paint) next to the cached mesh."""
+    import pickle
+    try:
+        p = part_paint(lib, path, V, T, clearance, cut)
+    except Exception as e:                   # no colours is better than no part
+        print(f"  {os.path.basename(path)}: print colours failed ({e})", file=sys.stderr)
+        p = None
+    if p is not None:
+        p = (p[0].astype(np.float32), p[1].astype(np.int32), p[2])
+    with open(out + PAINT_FILE, "wb") as f:
+        pickle.dump(p, f)
+
+
 def convert_parts(lib, paths, cache_dir, clearance=(0.0, 0.0), shape_kind="mesh", workers=None,
-                  timeout=None, progress=None):
-    """Convert each part file once (cached). Returns {path: (V, T, info)}.
+                  timeout=None, progress=None, paint=False):
+    """Convert each part file once (cached). Returns {path: (V, T, info)}; with paint,
+    info["paint"] holds the part's print colour per triangle (printcolours.py) or None,
+    and a printed part's mesh is the one cut along its print.
     Runs up to `workers` conversions at a time, each in its own process, so a crash or
     a hang in the CAD kernel only loses that part (it then falls back to LDraw's mesh).
     progress(done, total, current part name)."""
@@ -570,7 +624,8 @@ def convert_parts(lib, paths, cache_dir, clearance=(0.0, 0.0), shape_kind="mesh"
     result, todo = {}, []
     for p in paths:
         k = os.path.join(cache_dir, cache_key(p, clearance, shape_kind))
-        if os.path.isfile(k + ".npz") and os.path.isfile(k + ".npz.json"):
+        if os.path.isfile(k + ".npz") and os.path.isfile(k + ".npz.json") \
+                and (not paint or os.path.isfile(k + ".npz" + PAINT_FILE)):
             result[p] = k
         else:
             todo.append((p, k))
@@ -595,7 +650,7 @@ def convert_parts(lib, paths, cache_dir, clearance=(0.0, 0.0), shape_kind="mesh"
         while todo and len(running) < max(1, workers):
             p, k = todo.pop(0)
             parent, child = ctx.Pipe(duplex=False)
-            proc = ctx.Process(target=_mesh_worker, args=(child, lib, p, clearance, shape_kind, k + ".npz"),
+            proc = ctx.Process(target=_mesh_worker, args=(child, lib, p, clearance, shape_kind, k + ".npz", paint),
                                daemon=True)
             proc.start()
             child.close()
@@ -634,6 +689,8 @@ def convert_parts(lib, paths, cache_dir, clearance=(0.0, 0.0), shape_kind="mesh"
                     np.savez_compressed(k + ".npz", V=V.astype(np.float32), T=T.astype(np.int32))
                     with open(k + ".npz.json", "w") as f:
                         json.dump(info, f, default=str)
+                    if paint:
+                        _write_paint(k + ".npz", lib, p, V, T, clearance, False)
                 except Exception as e:
                     result[p] = None
                     done += 1
@@ -649,7 +706,16 @@ def convert_parts(lib, paths, cache_dir, clearance=(0.0, 0.0), shape_kind="mesh"
             continue
         d = np.load(k + ".npz")
         with open(k + ".npz.json") as f:
-            out[p] = (d["V"].astype(float), d["T"].astype(np.int64), json.load(f))
+            info = json.load(f)
+        V, T = d["V"].astype(float), d["T"].astype(np.int64)
+        if paint:
+            import pickle
+            with open(k + ".npz" + PAINT_FILE, "rb") as f:
+                painted = pickle.load(f)
+            info["paint"] = None
+            if painted is not None:          # the mesh cut along the print, one colour a triangle
+                V, T, info["paint"] = painted[0].astype(float), painted[1].astype(np.int64), painted[2]
+        out[p] = (V, T, info)
     return out
 
 
@@ -708,12 +774,31 @@ def _xml(s):
             .replace('"', "&quot;"))
 
 
-def write_3mf(path, objects, items, title="", credit=""):
-    """objects: {oid: (name, V mm, T, '#RRGGBB' or None)}; items: [(oid, R 3x3, t 3)]
-    (point' = R @ point + t). Each object's mesh is stored once and placed by build items."""
-    colours = sorted({o[3] for o in objects.values() if o[3]})
-    cidx = {c: i for i, c in enumerate(colours)}
-    ids = {oid: i + 2 for i, oid in enumerate(objects)}
+def write_3mf(path, objects, items, title="", credit="", palette=None):
+    """objects: {oid: (name, V mm, T, '#RRGGBB' or None[, paint])}; items: [(oid, R 3x3, t 3)]
+    (point' = R @ point + t). Each object's mesh is stored once and placed by build items.
+
+    palette: the filaments of a multicolour print, ['#RRGGBB', ...] in filament order.
+    Each becomes a 3MF colour group (Orca Slicer and Bambu Studio give every object the
+    filament of its colour), and an object's paint (printcolours.paint with '#RRGGBB'
+    or None for its own colour) is written per triangle for the slicers' painting
+    (paint_color, slic3rpe:mmu_segmentation) and as the triangle's colour (pid/p1).
+
+    A palette file is also a PrusaSlicer-style 3MF (the Application name says so and
+    Metadata/Slic3r_PE_model.config gives each object its filament): Orca Slicer and
+    Snapmaker Orca then load it with the PrusaSlicer reader, which adds as many
+    filaments as the paint uses. Opened as a plain 3MF they keep one filament and
+    drop the paint for the others, so the part shows in one colour."""
+    from .printcolours import encode, leaf_colour, BASE
+    if palette:
+        palette = list(dict.fromkeys(palette))
+        gid = {c: 2 + i for i, c in enumerate(palette)}          # colour group ids
+        first = 2 + len(palette)
+    else:
+        colours = sorted({o[3] for o in objects.values() if o[3]})
+        cidx = {c: i for i, c in enumerate(colours)}
+        first = 2
+    ids = {oid: i + first for i, oid in enumerate(objects)}
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml",
                    '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/'
@@ -730,32 +815,91 @@ def write_3mf(path, objects, items, title="", credit=""):
         with z.open("3D/3dmodel.model", "w", force_zip64=True) as raw:
             def w(text):
                 raw.write(text.encode("utf-8"))
+            ns = (' xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02"'
+                  ' xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06"') if palette else ""
             w('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" '
-              'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n')
+              f'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"{ns}>\n')
             w(f'<metadata name="Title">{_xml(title)}</metadata>\n'
-              '<metadata name="Application">PrintMyBricks</metadata>\n'
+              + ('<metadata name="Application">PrintMyBricks (PrusaSlicer-compatible 3MF)</metadata>\n'
+                 if palette else '<metadata name="Application">PrintMyBricks</metadata>\n') +
               '<metadata name="Designer">LDraw.org parts library authors</metadata>\n'
               '<metadata name="Copyright">LDraw parts library (ldraw.org), CC BY 4.0</metadata>\n'
               f'<metadata name="LicenseTerms">{_xml(ATTRIBUTION)}</metadata>\n'
               + (f'<metadata name="Description">{_xml(credit)}</metadata>\n' if credit else "")
               + '<resources>\n')
-            if colours:
+            if palette:
+                for c in palette:
+                    w(f'<m:colorgroup id="{gid[c]}"><m:color color="{c}FF"/></m:colorgroup>\n')
+            elif colours:
                 w('<basematerials id="1">\n')
                 for c in colours:
                     w(f'<base name="{c}" displaycolor="{c}FF"/>\n')
                 w('</basematerials>\n')
-            for oid, (name, V, T, col) in objects.items():
-                attrs = f' pid="1" pindex="{cidx[col]}"' if col else ""
+            for oid, obj in objects.items():
+                name, V, T, col = obj[:4]
+                paint = obj[4] if len(obj) > 4 else None
+                if palette:
+                    attrs = f' pid="{gid[col]}" pindex="0"' if col in gid else ""
+                else:
+                    attrs = f' pid="1" pindex="{cidx[col]}"' if col else ""
                 w(f'<object id="{ids[oid]}" type="model" name="{_xml(name)}"{attrs}><mesh><vertices>\n')
                 w("".join(f'<vertex x="{x:.4f}" y="{y:.4f}" z="{z:.4f}"/>\n' for x, y, z in V))
                 w('</vertices><triangles>\n')
-                w("".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>\n' for a, b, c in T))
+                if palette and paint is not None:
+                    def state(c, own=col):
+                        c = own if c is BASE else c
+                        return palette.index(c) + 1 if c in gid else 0
+                    rows = []
+                    for (a, b, c), node in zip(T, paint):
+                        code = encode(node, state) if node is not BASE else ""
+                        if not code:
+                            rows.append(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>\n')
+                            continue
+                        lc = leaf_colour(node)
+                        lc = col if lc is BASE else lc
+                        tc = f' pid="{gid[lc]}" p1="0"' if lc in gid and lc != col else ""
+                        rows.append(f'<triangle v1="{a}" v2="{b}" v3="{c}"{tc} paint_color="{code}" '
+                                    f'slic3rpe:mmu_segmentation="{code}"/>\n')
+                    w("".join(rows))
+                else:
+                    w("".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>\n' for a, b, c in T))
                 w('</triangles></mesh></object>\n')
             w('</resources>\n<build>\n')
             for oid, R, t in items:
                 m = " ".join(f"{v:.6g}" for v in list(np.asarray(R).T.ravel()) + list(t))
                 w(f'<item objectid="{ids[oid]}" transform="{m}"/>\n')
             w('</build>\n</model>\n')
+        if palette:
+            # per object its filament (PrusaSlicer's model config, read by Orca's
+            # PrusaSlicer reader too); one volume with all the object's triangles
+            cfg = ['<?xml version="1.0" encoding="UTF-8"?>\n<config>\n']
+            for oid, obj in objects.items():
+                name, _, T, col = obj[:4]
+                cfg.append(f' <object id="{ids[oid]}">\n'
+                           f'  <metadata type="object" key="name" value="{_xml(name)}"/>\n'
+                           f'  <metadata type="object" key="extruder" value="{palette.index(col) + 1 if col in gid else 1}"/>\n'
+                           f'  <volume firstid="0" lastid="{len(T) - 1}">\n'
+                           f'   <metadata type="volume" key="name" value="{_xml(name)}"/>\n'
+                           '  </volume>\n </object>\n')
+            cfg.append('</config>\n')
+            z.writestr("Metadata/Slic3r_PE_model.config", "".join(cfg))
+
+
+def paint_rgb(paint, colours):
+    """A part's paint with LDraw colour codes turned into '#RRGGBB' (None stays: own colour)."""
+    from .printcolours import BASE
+
+    def conv(n):
+        if isinstance(n, tuple):
+            return tuple(conv(k) for k in n)
+        return BASE if n is BASE else colour_info(colours, n)[1]
+    return [conv(n) for n in paint] if paint else None
+
+
+def paint_palette(paint):
+    """The '#RRGGBB' colours used in an rgb paint, sorted."""
+    from .printcolours import used_colours
+    return sorted(used_colours(paint or []))
 
 
 def _safe_name(s):
@@ -892,9 +1036,12 @@ def quick_preview(lib, model, colours=None):
 
 def export(lib, model, out_dir, plate=(256.0, 256.0, 256.0), gap=3.0, clearance=(0.0, 0.0),
            shape_kind="mesh", cache_dir=None, workers=None, progress=None, name="model",
-           split_plates=True):
+           split_plates=True, print_colours=False):
     """Convert a loaded Model and write the 3MF files into out_dir. Returns a summary
-    dict with the files written, per-colour plates, problems and the preview data."""
+    dict with the files written, per-colour plates, problems and the preview data.
+    print_colours: printed parts (minifig faces and torsos, printed tiles) keep their
+    print as painted colours for multicolour printers (printcolours.py), in the plate
+    files and in the whole-model file; off, every part is one plain colour."""
     from .credits import write_credits, model_attribution
     t0 = time.time()
     credit = model_attribution(model.credit)
@@ -904,7 +1051,14 @@ def export(lib, model, out_dir, plate=(256.0, 256.0, 256.0), gap=3.0, clearance=
     paths = sorted({inst.path for inst in model.instances})
     from .clearance import normalize
     scale = normalize(clearance)["scale"]       # parts are scaled; so are their places
-    meshes = convert_parts(lib, paths, cache_dir, clearance, shape_kind, workers, progress=progress)
+    meshes = convert_parts(lib, paths, cache_dir, clearance, shape_kind, workers, progress=progress,
+                           paint=print_colours)
+    paints = {p: paint_rgb(m[2].get("paint"), colours) for p, m in meshes.items()} if print_colours else {}
+    names = {colour_info(colours, c)[1]: colour_info(colours, c)[0]
+             for c in {i.color for i in model.instances}}
+    for p in paints.values():
+        for rgb in paint_palette(p):
+            names.setdefault(rgb, next((n for n, r in colours.values() if r == rgb), rgb))
     if progress:
         progress(len(paths), len(paths), "writing the 3MF files (big for smooth parts)")
     base = _safe_name(name)
@@ -973,7 +1127,8 @@ def export(lib, model, out_dir, plate=(256.0, 256.0, 256.0), gap=3.0, clearance=
                 V, T, info = meshes[inst.path]
                 lo, hi = bounds[inst.path]
                 oid = mesh_ids[inst.path]
-                objects[oid] = (f"{inst.part} {part_title(inst.path)}".strip(), V, T, rgb)
+                objects[oid] = (f"{inst.part} {part_title(inst.path)}".strip(), V, T, rgb,
+                                paints.get(inst.path))
                 R = np.array([[0, -1.0, 0], [1.0, 0, 0], [0, 0, 1.0]]) if rot else np.eye(3)
                 rlo = np.minimum(R @ lo, R @ hi)
                 tvec = np.array([x + off[0], y + off[1], 0.0]) - rlo
@@ -981,9 +1136,13 @@ def export(lib, model, out_dir, plate=(256.0, 256.0, 256.0), gap=3.0, clearance=
                 pl_items.append({"mesh": oid, "m": np.round(np.c_[R, tvec], 4).tolist()})
             suffix = f"-plate{pi + 1}of{len(plates)}" if len(plates) > 1 else ""
             fn = f"{base}-{_safe_name(cname)}{suffix}.3mf"
-            write_3mf(os.path.join(out_dir, fn), objects, build, f"{model.title or name} - {cname}", credit)
+            extra = sorted({c for o in objects.values() for c in paint_palette(o[4])} - {rgb})
+            palette = [rgb] + extra if extra else None
+            write_3mf(os.path.join(out_dir, fn), objects, build, f"{model.title or name} - {cname}", credit,
+                      palette)
             files.append({"file": fn, "color": code, "color_name": cname, "rgb": rgb,
-                          "plate": pi + 1, "plates": len(plates), "parts": len(placed)})
+                          "plate": pi + 1, "plates": len(plates), "parts": len(placed),
+                          "filaments": [names.get(c, c) for c in palette] if palette else None})
             preview["plates"].append({"file": fn, "rgb": rgb, "items": pl_items,
                                       "label": f"{cname}" + (f", plate {pi + 1} of {len(plates)}"
                                                              if len(plates) > 1 else "")})
@@ -998,12 +1157,13 @@ def export(lib, model, out_dir, plate=(256.0, 256.0, 256.0), gap=3.0, clearance=
         # instance transform in the CAD frame: C M C^-1, translation C t (mm)
         R = TO_CAD @ inst.M @ FROM_CAD
         tvec = TO_CAD @ inst.t * LDU_MM * scale
+        paint = paints.get(inst.path)
         if np.linalg.det(R) < 0:      # mirrored placement: bake it into its own mesh
             oid = (inst.path, inst.color, "mirror", len(objects))
             V, T = (R @ V.T).T, T[:, [0, 2, 1]]
             R = np.eye(3)
         if oid not in objects:
-            objects[oid] = (f"{inst.part} ({cname})", V, T, rgb)
+            objects[oid] = (f"{inst.part} ({cname})", V, T, rgb, paint)
         build.append((oid, R, tvec))
         if len(oid) == 2:
             preview["model"].append({"mesh": mesh_ids[inst.path], "rgb": rgb,
@@ -1012,10 +1172,15 @@ def export(lib, model, out_dir, plate=(256.0, 256.0, 256.0), gap=3.0, clearance=
         lo = min(np.min((R @ objects[o][1].T).T + t, axis=0)[2] for o, R, t in build)
         build = [(o, R, t - np.array([0, 0, lo])) for o, R, t in build]
         fn = f"{base}-all-colours.3mf"
+        palette = None
+        if print_colours:     # every colour a filament: the parts' own first, then prints
+            own = list(dict.fromkeys(v[3] for v in objects.values()))
+            palette = own + sorted({c for v in objects.values() for c in paint_palette(v[4])} - set(own))
         write_3mf(os.path.join(out_dir, fn), {o: v for o, v in objects.items()}, build,
-                  model.title or name, credit)
+                  model.title or name, credit, palette)
         files.append({"file": fn, "color": None, "color_name": "Whole model (as built, coloured)",
-                      "rgb": None, "plate": 1, "plates": 1, "parts": len(build)})
+                      "rgb": None, "plate": 1, "plates": 1, "parts": len(build),
+                      "filaments": [names.get(c, c) for c in palette] if palette else None})
     rows = parts_list(model, colours)
     with open(os.path.join(out_dir, f"{base}-parts.csv"), "w", newline="", encoding="utf-8") as f:
         wr = csv.writer(f)
@@ -1079,6 +1244,10 @@ def main(argv=None):
     ap.add_argument("--one-file", action="store_true",
                     help="one 3MF per colour with all its parts, not split per plate; use the slicer's "
                          "Arrange to spread them over plates (Orca Slicer, Bambu Studio)")
+    ap.add_argument("--print-colours", action="store_true",
+                    help="multicolour printers: printed parts (minifig faces, torsos, printed tiles) keep "
+                         "their print, painted in its colours in the 3MF (Orca Slicer, Bambu Studio, "
+                         "PrusaSlicer)")
     ap.add_argument("--workers", type=int, default=None,
                     help="parts converted at the same time (default: number of CPUs, at most 8)")
     ap.add_argument("--list", action="store_true", help="only print the parts list")
@@ -1117,10 +1286,11 @@ def main(argv=None):
     name = os.path.splitext(os.path.basename(a.model))[0]
     res = export(lib, model, a.out, a.plate, a.gap, fit,
                  "smooth" if a.smooth else a.shape, os.path.join(a.cache, "meshes"), a.workers,
-                 progress, name, not a.one_file)
+                 progress, name, not a.one_file, a.print_colours)
     print(file=sys.stderr)
     for f in res["files"]:
-        print(f"  wrote {os.path.join(a.out, f['file'])}")
+        print(f"  wrote {os.path.join(a.out, f['file'])}"
+              + (f" (filaments: {', '.join(f['filaments'])})" if f.get("filaments") else ""))
     for p in res["problems"]:
         print("  problem: " + p, file=sys.stderr)
     c = res["clearance"]

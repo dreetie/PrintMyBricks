@@ -144,6 +144,76 @@ def closed_triangles(flat):
 
 
 def _fan_open(P, T):
+    """Cover every open edge that is left: a fan over each loop (fan_loops), then one
+    fan per group of whatever is still open (open edges that don't form a loop)."""
+    P, T = fan_loops(P, np.asarray(T))
+    return _fan_groups(P, [tuple(t) for t in np.asarray(T).tolist()])
+
+
+def fan_loops(P, T):
+    """Cover each loop of open edges with a fan to its centre. The loops are traced
+    edge by edge, so two holes that touch at one point get a fan each (one fan over
+    both would use the edges from that point four times: not manifold)."""
+    T = np.asarray(T)
+    cnt = defaultdict(int)
+    for t in T.tolist():
+        for k in range(3):
+            a, b = t[k], t[(k + 1) % 3]
+            cnt[(min(a, b), max(a, b))] += 1
+    nxt = {}
+    for t in T.tolist():
+        for k in range(3):
+            a, b = t[k], t[(k + 1) % 3]
+            if cnt[(min(a, b), max(a, b))] == 1:
+                nxt.setdefault(b, []).append(a)      # walk the hole the other way round
+    if not nxt:
+        return P, T
+    P, new = list(P), []
+    while nxt:
+        start = next(iter(nxt))
+        loop, v = [start], start
+        while True:
+            w = nxt[v].pop()
+            if not nxt[v]:
+                del nxt[v]
+            if w == start:
+                break
+            loop.append(w)
+            v = w
+            if v not in nxt:                         # broken chain: give up on this one
+                loop = None
+                break
+        if not loop:
+            continue
+        # a loop through the same point twice (figure eight) is two loops
+        for part in _simple_loops(loop):
+            if len(part) < 3:
+                continue
+            ci = len(P)
+            P.append(np.mean([P[i] for i in part], axis=0))
+            new += [(ci, part[i], part[(i + 1) % len(part)]) for i in range(len(part))]
+    if new:
+        T = np.concatenate([T, np.array(new, dtype=T.dtype)])
+    return np.array(P), T
+
+
+def _simple_loops(loop):
+    """Split a closed walk that visits a point more than once into simple loops."""
+    out, stack, seen = [], [], {}
+    for v in loop + [loop[0]]:
+        if v in seen:
+            k = seen[v]
+            out.append(stack[k:])
+            for u in stack[k + 1:]:
+                seen.pop(u, None)
+            stack = stack[:k + 1]
+        else:
+            seen[v] = len(stack)
+            stack.append(v)
+    return out
+
+
+def _fan_groups(P, T):
     """Cover every open edge that is left with a triangle to the centre of its group of
     connected open edges (pinched and bent loops included)."""
     cnt = defaultdict(int)

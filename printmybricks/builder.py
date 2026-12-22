@@ -797,7 +797,47 @@ def to_cad_frame(shape, scale=LDU_MM):
     s.SetScale(gp_Pnt(0, 0, 0), scale)
     t = s.Multiplied(t)
     shape = BRepBuilderAPI_Transform(shape, t, True).Shape()
-    return _unify(_step_roundtrip(shape))
+    return _drop_sliver_faces(_unify(_step_roundtrip(shape)))
+
+
+def _face_area(face):
+    props = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(face, props)
+    return props.Mass()
+
+
+def _free_edges(shape):
+    fb = ShapeAnalysis_FreeBounds(shape)
+    return sum(1 for _ in _iter(fb.GetOpenWires(), TopAbs_EDGE))
+
+
+def _drop_sliver_faces(shape, area=1e-6):
+    """Remove faces of (almost) zero area from the finished solid.
+
+    They appear where two circles of the same size but with a different number of
+    segments meet (a 16-segment ring against a 48-segment one, as on dish 3961): both
+    sides become arcs of the same circle, and the boolean operations leave a face
+    between two copies of one arc. CAD programs and mesh exports choke on those
+    ("null triangulation"). The fix is only kept when the result is still valid,
+    closed and of the same volume."""
+    if not any(_face_area(f) < area for f in _iter(shape, TopAbs_FACE)):
+        return shape
+    from OCP.ShapeFix import ShapeFix_FixSmallFace
+    try:
+        fix = ShapeFix_FixSmallFace()
+        fix.Init(shape)
+        fix.SetPrecision(1e-3)
+        fix.Perform()
+        fixed = fix.FixShape()
+    except Exception:
+        return shape
+    before, after = _volume(shape), _volume(fixed)
+    if (fixed is None or fixed.IsNull() or not BRepCheck_Analyzer(fixed).IsValid()
+            or abs(after - before) > 1e-6 * max(1.0, abs(before))
+            or _free_edges(fixed) > _free_edges(shape)
+            or sum(1 for _ in _iter(fixed, TopAbs_SOLID)) != sum(1 for _ in _iter(shape, TopAbs_SOLID))):
+        return shape
+    return fixed
 
 
 def check(shape):

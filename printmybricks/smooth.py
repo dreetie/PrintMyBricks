@@ -236,6 +236,12 @@ def triangle_cage(flat, fold_deg=40.0, follow_min_deg=None):
     # close LDraw's gaps (studs standing on uncut faces, slits) so the smooth
     # mesh is watertight and printable
     P, T, _ = close_cage(P, tris)
+    # what closing couldn't close (a printed part's pattern can leave the surface in
+    # pieces that don't quite meet, e.g. dish 3961ps0): a fan over each open loop, as
+    # for the fast mesh, so the smooth mesh is watertight too
+    from .solidify import _fan_open
+    P, T = _fan_open(P, [tuple(t) for t in np.asarray(T).tolist()])
+    T = np.asarray(T)
     # drop the points that add no shape (a printed part's pattern cuts, see declutter.py)
     P, T = declutter(P, T, _on_lines(P, flat.lines))
     C = find_creases(P, [tuple(t) for t in T.tolist()], flat, fold_deg, follow_min_deg)
@@ -494,7 +500,7 @@ def mirror_smooth(V, T, cage=None):
     return V2, remap[T2], "xy"[axis]
 
 
-def write_smooth(flat, base, name="part", levels=3, mirror=True):
+def write_smooth(flat, base, name="part", levels=3, mirror=True, keep=None):
     """Write <base>-smooth.stl (mm, Z up like the STEP) and <base>-smooth.obj (mm, Y up).
 
     mirror: make symmetric parts exactly symmetric (see mirror_smooth).
@@ -505,6 +511,8 @@ def write_smooth(flat, base, name="part", levels=3, mirror=True):
     if mirror:
         V, T, axis = mirror_smooth(V, T, cage[0])
     V = V * flat.print_scale                         # print scale (clearance.py)
+    if keep is not None:                             # the caller wants the mesh too
+        keep.append((V, T))
     write_smooth_stl(V, T, base + "-smooth.stl", name)
     write_smooth_obj(V, T, base + "-smooth.obj", name)
     preview = {"position": np.round(_to_mm_zup(V), 3).ravel().tolist(), "index": T.ravel().tolist()}

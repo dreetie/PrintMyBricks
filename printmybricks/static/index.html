@@ -86,6 +86,23 @@
   .busy b { display: block; font-size: 15px; }
   .busy .bar2 { height: 6px; border-radius: 3px; background: var(--line); margin-top: 12px; overflow: hidden; }
   .busy .bar2 i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s; }
+  /* step 2: purpose, choices, downloads */
+  h3 { font-size: 13px; margin: 18px 0 8px; }
+  .for .hint, .downloads .hint { margin: 6px 0 14px; }
+  .downloads { margin-top: 18px; }
+  .downloads .btn { width: 100%; justify-content: center; }
+  .downloads .btn:not(.make, :disabled, [aria-disabled=true])::before { content: "\2193" / ""; }
+  .check + .check { margin-top: 8px; }
+  .again { margin-top: 16px; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 8px; font-size: 13px;
+           display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .again .btn { padding: 6px 10px; flex: none; font-size: 13px; }
+  .drop.slim { margin-top: 12px; padding: 10px; font-size: 13px; }
+  .fold { margin-top: 14px; font-size: 14px; }
+  .fold summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  .fold[open] summary { margin-bottom: 10px; }
+  .picks { display: grid; grid-template-columns: 5fr 3fr 4fr; gap: 3px; }
+  .pick, .stud { position: relative; cursor: pointer; }
+  .pick input, .stud input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
   /* slim scrollbars that follow the light/dark theme */
   :root { color-scheme: light dark; }
   * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent; }
@@ -99,7 +116,7 @@
 </head>
 <body>
 <nav class="tabs" aria-label="Sections"><a href="/" aria-current="page">Single parts</a><a href="/model">Models</a><a href="/fit">Fit</a><a href="/report">Report problems</a><span style="order:99;margin-left:auto;align-self:center;padding:6px 0;font:12px/1.3 system-ui,sans-serif;color:var(--muted)" title="This is an independent project for personal use, not for selling copies of parts.">Unofficial tool for LEGO&reg;-compatible parts. LEGO&reg; is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this project.</span></nav>
-<header><h1>Part to 3D print</h1><span>Pick a part, check the preview, save the smooth STL for printing (or a STEP for CAD).</span></header>
+<header><h1>Part to 3D print</h1><span>Pick a part, choose what you need it for, download it.</span></header>
 <main>
   <aside>
     <section>
@@ -107,44 +124,77 @@
       <input id="q" type="text" placeholder="Part number or name, e.g. 3001 or brick 2 x 4" autocomplete="off">
       <div id="results" class="results"></div>
       <div id="indexHint" class="hint"></div>
-    </section>
-    <section>
-      <h2>Or open a file</h2>
-      <label id="drop" class="drop">
-        Drop an LDraw .dat file here, or click to browse
+      <label id="drop" class="drop slim">
+        Or drop an LDraw .dat file here
         <input id="file" type="file" accept=".dat,.ldr" hidden>
       </label>
+      <div id="status" class="status hint" role="status">No part chosen yet.</div>
+      <details id="infoBox" class="fold" hidden>
+        <summary>Part details</summary>
+        <dl id="info"></dl>
+        <p id="reportLink" class="hint" hidden><a href="/report">Something wrong with it? Mark it on the model for a report →</a></p>
+      </details>
     </section>
-    <section>
-      <label class="check" title="Most LEGO parts are mirror symmetric, but LDraw often builds the two sides slightly differently. With this on, the smooth STL/OBJ and the smooth STEP are made from one half and mirrored, so both sides are exactly alike. Parts that aren't symmetric are left as they are.">
-        <input id="mirror" type="checkbox" checked> Mirror symmetric parts (smooth STL, OBJ and STEP)</label>
-      <label class="check" title="The CAD solid with true cylinders and cones. The CAD kernel is the slow part (seconds to minutes), so by default only the meshes are made; you can still make the STEP afterwards with one click.">
-        <input id="optStep" type="checkbox"> Also make the STEP file (CAD, slower)</label>
-      <label class="check" title="The smooth part as a CAD solid with NURBS surfaces. Takes a minute or two.">
-        <input id="optCurved" type="checkbox"> Also make the smooth STEP (curved, slow)</label>
-    </section>
-    <section>
-      <h2>Fit and scale</h2>
-      <div id="fitPicker"></div>
-    </section>
-    <section>
-      <h2>2. Result</h2>
-      <div id="status" class="status hint">Nothing converted yet.</div>
-      <dl id="info" hidden></dl>
-      <p id="reportLink" class="hint" hidden><a href="/report">Something wrong with it? Mark it on the model for a report →</a></p>
-      <p class="hint">Every download is a zip: the file plus its <code>.credits.txt</code> (authors of the LDraw parts it was made from, CC BY 4.0). Keep them together when you share the part.</p>
-      <p class="buttons"><a id="saveSmoothStl" class="btn" aria-disabled="true" href="#" title="Rounded for 3D printing: subdivided, with LDraw's hard edges kept sharp">Save smooth STL</a>
-         <a id="saveSmoothObj" class="btn secondary" aria-disabled="true" href="#" title="The same smooth mesh as quads, for Blender or other mesh tools">Save smooth OBJ</a>
-         <a id="saveObj" class="btn secondary" aria-disabled="true" href="#" title="Quad mesh of the original LDraw part, for Blender (the PrintMyBricks add-on also sets its creases)">Save OBJ (quads)</a></p>
-      <p class="buttons"><button id="makeStep" class="btn secondary" type="button" hidden title="The CAD solid with true cylinders and cones. Seconds to minutes.">Make STEP file</button>
-         <a id="save" class="btn secondary" aria-disabled="true" href="#" hidden>Save STEP file</a>
-         <a id="saveStl" class="btn secondary" aria-disabled="true" href="#" hidden title="The STEP solid as triangles">Save STL (from STEP)</a></p>
-      <p class="buttons"><button id="makeCurved" class="btn secondary" type="button" disabled title="The smooth part as a CAD solid made of flat faces and NURBS surfaces instead of triangles. Experimental; takes up to a minute or two.">Make smooth STEP (curved)</button>
-         <a id="saveCurved" class="btn secondary" aria-disabled="true" href="#" hidden>Save smooth STEP</a></p>
-      <div id="curvedInfo" class="hint" hidden></div>
-      <p class="buttons"><a id="saveUsd" class="btn secondary" aria-disabled="true" href="#" title="Quad mesh with LDraw's hard edges creased and subdivision set; Blender: File > Import > Universal Scene Description">Save USD (Blender)</a>
-         <a id="saveCredits" class="btn secondary" aria-disabled="true" href="#" title="Authors and licence of every LDraw file this part was made from. The library is CC BY 4.0: keep this file with the part when you share it.">Save credits</a></p>
-      <p class="hint">Working in Blender? <b>Save USD</b> and use <i>File &gt; Import &gt; Universal Scene Description</i>: the quad mesh arrives with LDraw's hard edges creased, ready for subdivision. The <a href="/printmybricks_import.py" download>Blender add-on</a> does the same from the quad OBJ.</p>
+    <section id="need" data-purpose="print">
+      <h2>2. What do you need it for?</h2>
+      <div class="picks" role="radiogroup" aria-label="What do you need it for?">
+        <label class="pick"><input type="radio" name="purpose" value="print" checked><span>3D printing</span></label>
+        <label class="pick"><input type="radio" name="purpose" value="cad"><span>CAD</span></label>
+        <label class="pick"><input type="radio" name="purpose" value="blender"><span>Blender</span></label>
+      </div>
+
+      <div class="for" data-for="print" role="radiogroup" aria-label="Shape">
+        <h3>Shape</h3>
+        <label class="stud"><input type="radio" name="shape" value="smooth" checked><span><b>Smooth</b> Round parts come out really round. Best for most prints.</span></label>
+        <label class="stud"><input type="radio" name="shape" value="original"><span><b>Original shape</b> As LDraw drew it, with visible facets on sculpted parts. Gaps are closed for printing.</span></label>
+      </div>
+      <div class="for" data-for="print">
+        <h3>Fit and scale</h3>
+        <div id="fitPicker"></div>
+      </div>
+      <div class="for" data-for="cad" role="radiogroup" aria-label="STEP type">
+        <h3>STEP type</h3>
+        <label class="stud"><input type="radio" name="cad" value="step" checked><span><b>Standard</b> True cylinders and flat faces. Best for bricks, plates and Technic.</span></label>
+        <label class="stud"><input type="radio" name="cad" value="curved"><span><b>Curved</b> (experimental) Smooth curved surfaces. Best for heads, helmets and hair.</span></label>
+      </div>
+      <p id="fitNote" class="hint for" data-for="cad blender" hidden></p>
+
+      <div id="again" class="again" hidden>
+        <span>These settings are not in the files yet.</span>
+        <button id="againBtn" class="btn secondary" type="button">Convert again</button>
+      </div>
+
+      <div class="for downloads" data-for="print">
+        <a id="savePrint" class="btn" aria-disabled="true" href="#">Download smooth STL</a>
+        <div id="printed" hidden>
+          <h3>This part has a print</h3>
+          <a id="saveColour3mf" class="btn" aria-disabled="true" href="#" title="For multicolour printers: the part (smooth or original shape, as chosen above) with its print in colour. Opens in Orca Slicer, Bambu Studio, Snapmaker Orca and PrusaSlicer. Filament 1 is the part itself, the next ones the print colours.">Download colour 3MF</a>
+          <p class="hint" id="colourNote"></p>
+          <a id="savePrintSvg" class="btn" aria-disabled="true" href="#" title="The print as a flat drawing in mm, true to size, with a layer per colour. For Inkscape, Illustrator, a cutting plotter or your own decals.">Download decal (SVG)</a>
+          <p class="hint" id="svgNote"></p>
+        </div>
+      </div>
+      <div class="for downloads" data-for="cad">
+        <button id="cadBtn" class="btn make" type="button" disabled>Make STEP file</button>
+        <p id="cadNote" class="hint"></p>
+      </div>
+      <div class="for downloads" data-for="blender">
+        <a id="saveUsd" class="btn" aria-disabled="true" href="#">Download USD</a>
+        <p class="hint">The easiest way in: <i>File &gt; Import &gt; Universal Scene Description</i>. Hard edges arrive creased, ready for subdivision.</p>
+        <a id="saveSmoothObj" class="btn" aria-disabled="true" href="#">Download smooth OBJ</a>
+        <p class="hint">The finished smooth mesh, for any mesh tool.</p>
+        <a id="saveObj" class="btn" aria-disabled="true" href="#">Download original OBJ</a>
+        <p class="hint">LDraw's own mesh as quads. The <a href="/printmybricks_import.py" download>Blender add-on</a> also sets its creases.</p>
+      </div>
+
+      <details class="fold">
+        <summary>Advanced</summary>
+        <label class="check" title="Most LEGO parts are mirror symmetric, but LDraw often builds the two sides slightly differently. With this on, the smooth files and the curved STEP are made from one half and mirrored, so both sides are exactly alike. Parts that aren't symmetric are left as they are.">
+          <input id="mirror" type="checkbox" checked> Make both halves of symmetric parts exactly alike</label>
+        <label class="check" title="Paints the print of printed parts (minifig faces and torsos, printed tiles and dishes) while converting, so the previews show it and the colour 3MF is ready at once.">
+          <input id="optColour" type="checkbox"> Show prints in colour in the previews (slower)</label>
+      </details>
+      <p class="hint">Every download is a zip with the file and the credits of its LDraw authors (CC BY 4.0). Keep them together when you share the part.</p>
     </section>
     <section>
       <h2>LDraw library</h2>
@@ -197,15 +247,14 @@
 </script>
 <script type="module">
 const $ = id => document.getElementById(id);
-const statusEl = $("status"), infoEl = $("info"), saveEl = $("save"), saveStlEl = $("saveStl"), saveObjEl = $("saveObj");
-const saveSmoothStlEl = $("saveSmoothStl"), saveSmoothObjEl = $("saveSmoothObj"), saveUsdEl = $("saveUsd"), saveCreditsEl = $("saveCredits");
-
+const statusEl = $("status"), infoEl = $("info");
 
 function setStatus(html, cls) { statusEl.className = "status " + (cls || ""); statusEl.innerHTML = html; }
 
 // ---------- search
 let searchTimer;
-$("q").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(search, 200); });
+$("q").addEventListener("input", () => { $("results").hidden = false; clearTimeout(searchTimer); searchTimer = setTimeout(search, 200); });
+$("q").addEventListener("click", () => { $("results").hidden = false; });   // back to the list for another part
 $("q").addEventListener("keydown", e => { if (e.key === "Enter") convertPart($("q").value); });
 async function search() {
   const q = $("q").value.trim();
@@ -245,28 +294,33 @@ function busyShow(title, note, frac) {
 function busyTick() { const s = Math.round((Date.now() - busyStart) / 1000); $("busyText").textContent = busyNote + (s >= 2 ? ` · ${s} s` : ""); }
 function busyHide() { clearInterval(busyTimer); busyTimer = null; $("busy").hidden = true; }
 // ---------- convert
-let busy = false;
+let busy = false, lastResult = null;
+let lastPayload = null, lastLabel = "";
+// what a conversion depends on; when it changes afterwards, the files must be made again
+const settings = () => ({ mirror: $("mirror").checked, colour: $("optColour").checked, fit: PMBFit.current() });
 async function convert(payload, label) {
   if (busy) return;
   busy = true;
-  $("makeStep").hidden = true;
-  saveEl.setAttribute("aria-disabled", "true"); saveStlEl.setAttribute("aria-disabled", "true"); saveObjEl.setAttribute("aria-disabled", "true");
-  saveSmoothStlEl.setAttribute("aria-disabled", "true"); saveSmoothObjEl.setAttribute("aria-disabled", "true"); saveUsdEl.setAttribute("aria-disabled", "true"); saveCreditsEl.setAttribute("aria-disabled", "true");
-  infoEl.hidden = true; $("reportLink").hidden = true;
+  lastPayload = payload; lastLabel = label;
+  lastResult = null;
+  const used = settings();
+  $("results").hidden = true;          // room for step 2
+  $("infoBox").hidden = true; $("reportLink").hidden = true;
+  drawMenu();
   setStatus(`<span class="spinner"></span>Converting ${escapeHtml(label)}… (large parts can take a minute)`);
-  busyShow(`Converting ${label.replace(/\.(dat|ldr)$/i, "")}…`, ($("optStep").checked ? "STEP file and smooth STL" : "Smooth STL, OBJ and USD (no STEP)") + ". Large parts can take a minute");
+  busyShow(`Converting ${label.replace(/\.(dat|ldr)$/i, "")}…`, "Large parts can take a minute");
   try {
-    const res = await fetch("/api/convert", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, mirror: $("mirror").checked, step: $("optStep").checked, fit: PMBFit.current() }) });
+    const res = await fetch("/api/convert", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, ...used }) });
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || res.statusText);
+    r.settings = used;
     showResult(r);
     $("reportLink").hidden = !payload.part;
     if (payload.part) $("reportLink").firstElementChild.href = "/report?add=" + encodeURIComponent(payload.part);
-    remember({ part: label, options: { mirror: $("mirror").checked, step: $("optStep").checked, uploaded: !payload.part, fit: PMBFit.current() }, info: r.info });
-    if ($("optCurved").checked) setTimeout(() => $("makeCurved").click(), 0);
+    remember({ part: label, options: { mirror: used.mirror, step: false, uploaded: !payload.part, fit: used.fit }, info: r.info });
   } catch (e) {
     const lost = e instanceof TypeError;   // network error: the server stopped or is unreachable
-    remember({ part: label, options: { mirror: $("mirror").checked, uploaded: !payload.part }, error: e.message });
+    remember({ part: label, options: { mirror: used.mirror, uploaded: !payload.part }, error: e.message });
     setStatus(lost ? "Lost the connection to the converter. Check the Podman terminal: is it still running? Restart it and try again." : escapeHtml(e.message), "err");
   } finally { busy = false; busyHide(); }
 }
@@ -277,74 +331,155 @@ function remember(entry) {
 }
 // Every part file downloads as a zip with the LDraw credits in it (same name as the server gives).
 function zipName(base, suffix) { return base + suffix.replace(/\.(\w+)$/, "-$1") + ".zip"; }
+const baseName = r => r.filename.replace(/\.(dat|ldr)$/i, "");
 function showResult(r) {
   lastResult = r;
-  const base = r.filename.replace(/\.(dat|ldr)$/i, "");
-  saveObjEl.href = r.download_obj;
-  saveObjEl.setAttribute("download", zipName(base, ".obj"));
-  saveObjEl.setAttribute("aria-disabled", "false");
-  for (const [el, url, ext] of [[saveSmoothStlEl, r.download_smooth_stl, "-smooth.stl"], [saveSmoothObjEl, r.download_smooth_obj, "-smooth.obj"], [saveUsdEl, r.download_usd, ".usda"], [saveCreditsEl, r.download_credits, ".credits.txt"]]) {
-    el.href = url; el.setAttribute("download", ext.endsWith(".txt") ? base + ext : zipName(base, ext)); el.setAttribute("aria-disabled", url ? "false" : "true");
-  }
-  $("makeCurved").disabled = false;
-  $("makeCurved").hidden = false;
-  $("saveCurved").hidden = true;
-  $("curvedInfo").hidden = true;
   $("labelL").textContent = r.info.ldraw_triangles ? `· ${r.info.ldraw_triangles.toLocaleString()} triangles` : "";
-  showStepPart(r);
+  showInfo(r);
+  drawMenu();
   cadMode = null;
   showViews();
 }
-// Everything that depends on the STEP solid, which is only made when asked for.
-function showStepPart(r) {
-  const i = r.info, hasStep = !!r.mesh, base = r.filename.replace(/\.(dat|ldr)$/i, "");
-  const good = i.valid && i.solids === 1 && !i.open_shells;
-  const msgs = [...(i.notes || [])];
+function showInfo(r) {
+  const i = r.info, msgs = [...(i.notes || [])];
   if (i.missing && i.missing.length) msgs.push("Missing sub-files: " + i.missing.join(", "));
-  if (!hasStep) setStatus(msgs.length ? "Smooth STL ready, with notes below." : "Smooth STL ready. Make the STEP file below if you need it for CAD.", msgs.length ? "warn" : "ok");
-  else setStatus(good ? (msgs.length ? "Converted, with notes below." : "Converted to one clean solid.") : "Converted, but the STEP is not a single valid solid. Check it in CAD.", good && !msgs.length ? "ok" : "warn");
+  setStatus(msgs.length ? "Ready, with notes below." : "Ready to download in step 2.", msgs.length ? "warn" : "ok");
   const rows = [["Part", i.title ? `${i.part} · ${i.title}` : i.part]];
-  if (hasStep) rows.push(["STEP", `${i.faces} faces, ${i.solids} solid${i.solids === 1 ? "" : "s"}, ${i.valid ? "valid" : "not valid"}`], ["Volume", i.volume_mm3 + " mm³"]);
+  if (r.mesh) rows.push(["STEP", `${i.faces} faces, ${i.solids} solid${i.solids === 1 ? "" : "s"}, ${i.valid ? "valid" : "not valid"}`], ["Volume", i.volume_mm3 + " mm³"]);
   rows.push(["Time", i.seconds + " s"]);
   if (i.obj) rows.push(["OBJ mesh", `${i.obj.quads.toLocaleString()} quads, ${(i.obj.creases || 0).toLocaleString()} sharp edges`]);
   if (i.smooth) rows.push(["Smooth mesh", `${i.smooth.triangles.toLocaleString()} triangles (${i.smooth.levels} subdivision levels)` + (i.smooth.mirrored ? ", mirrored" : "")]);
   for (const m of msgs) rows.push(["Note", m]);
   infoEl.innerHTML = "";
   for (const [k, v] of rows) { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v; infoEl.append(dt, dd); }
-  infoEl.hidden = false;
-  $("makeStep").hidden = hasStep; $("makeStep").disabled = false;
-  saveEl.hidden = saveStlEl.hidden = !hasStep;
-  if (hasStep) {
-    saveEl.href = r.download; saveEl.setAttribute("download", zipName(base, ".step")); saveEl.setAttribute("aria-disabled", "false");
-    saveStlEl.href = r.download_stl; saveStlEl.setAttribute("download", zipName(base, ".stl")); saveStlEl.setAttribute("aria-disabled", "false");
-  }
+  $("infoBox").hidden = false;
+  if (msgs.length) $("infoBox").open = true;
 }
-async function makeStep() {
-  const r = lastResult;
-  if (!r || r.mesh) return;
-  $("makeStep").disabled = true;
-  setStatus(`<span class="spinner"></span>Making the STEP file… (large parts can take a minute)`);
-  busyShow("Making the STEP file…", "True cylinders and cones, joined into one solid. Large parts can take a minute");
+
+// ---------- step 2: what do you need it for? Everything here follows from the choices and lastResult
+const chosen = name => document.querySelector(`input[name=${name}]:checked`).value;
+function setLink(id, url, suffix) {
+  const a = $(id), on = !!(lastResult && url);
+  a.setAttribute("aria-disabled", on ? "false" : "true");
+  a.tabIndex = on ? 0 : -1;
+  a.href = on ? url : "#";
+  if (on) a.setAttribute("download", zipName(baseName(lastResult), suffix));
+}
+function drawMenu() {
+  const r = lastResult, purpose = chosen("purpose");
+  $("need").dataset.purpose = purpose;
+  for (const el of document.querySelectorAll("#need [data-for]")) el.hidden = !el.dataset.for.split(" ").includes(purpose);
+
+  // files made with other settings than the ones on the page now
+  $("again").hidden = !r || JSON.stringify(r.settings) === JSON.stringify(settings());
+  // the fit is set under 3D printing, but every file of the part uses it
+  const fit = PMBFit.current(), clearance = PMBFit.KEYS.some(k => fit[k]);
+  const fitText = [clearance ? "fit profile (" + PMBFit.summary(fit) + ")" : "", fit.scale !== 1 ? `scale ${Math.round(fit.scale * 1000) / 10}%` : ""].filter(Boolean).join(" and ");
+  $("fitNote").textContent = `Your ${fitText} from 3D printing also applies here.`;
+  if (!fitText) $("fitNote").hidden = true;
+
+  // 3D printing
+  const smooth = chosen("shape") === "smooth";
+  $("savePrint").textContent = smooth ? "Download smooth STL" : "Download original STL";
+  setLink("savePrint", r && (smooth ? r.download_smooth_stl : r.download_original_stl), smooth ? "-smooth.stl" : "-original.stl");
+  const pc = r && r.info.print_colours || [], svg = r && r.info.print_svg;
+  $("printed").hidden = !pc.length;
+  if (pc.length) {
+    setLink("saveColour3mf", smooth ? r.download_colour_3mf : r.download_colour_original_3mf,
+            smooth ? "-colours.3mf" : "-original-colours.3mf");
+    $("colourNote").textContent = `For multicolour printers, ${smooth ? "smooth" : "original shape"} like the STL. Filaments: 1 the part, ${pc.map((n, i) => `${i + 2} ${n}`).join(", ")}.` +
+      (!smooth || r.settings.colour ? "" : " Coloured when you download it; a big print can take a minute.");
+    const views = svg ? svg.views : [], notes = svg ? svg.notes : [];
+    $("savePrintSvg").hidden = $("svgNote").hidden = !(views.length + notes.length);
+    setLink("savePrintSvg", views.length && r.download_print_svg, "-print.svg");
+    $("svgNote").textContent = [views.length ? `The print as a flat drawing, from: ${views.join(", ")}.` : "", ...notes.map(n => n + ".")].join(" ").trim();
+  }
+
+  // CAD: made on request, then the same button downloads it
+  const kind = chosen("cad"), made = r && (kind === "step" ? r.mesh : r.curvedMesh);
+  $("cadBtn").disabled = !r;
+  $("cadBtn").classList.toggle("make", !made);
+  $("cadBtn").textContent = made ? "Download STEP" : "Make STEP file";
+  $("cadNote").textContent = made ? cadSummary(r, kind)
+    : kind === "step" ? "Takes seconds for a brick, up to a few minutes for a large part." : "Takes a minute or two, sometimes longer.";
+
+  // Blender
+  setLink("saveUsd", r && r.download_usd, ".usda");
+  setLink("saveSmoothObj", r && r.download_smooth_obj, "-smooth.obj");
+  setLink("saveObj", r && r.download_obj, ".obj");
+}
+function cadSummary(r, kind) {
+  const i = kind === "step" ? r.info : r.curvedInfo, good = i.valid && i.solids === 1 && !i.open_shells;
+  const head = good ? "One valid solid" : "Not a single valid solid, check it in CAD";
+  if (kind === "step") return `${head}: ${i.faces.toLocaleString()} faces.`;
+  return `${head}: ${i.nurbs_surfaces} NURBS surfaces, ` + (i.cylinders ? `${i.cylinders} cylinders, ` : "") + `${i.planes} flat faces` + (i.mirrored ? " (one half, mirrored)" : "") + (i.facets ? `, ${i.facets} small facets where a surface didn't fit` : "") +
+    `, within ${Math.max(i.max_fit_error_mm, 0.02)} mm of the smooth mesh · ${i.size_kb.toLocaleString()} KB · ${i.seconds} s`;
+}
+async function makeCad(r, kind) {
+  if (kind === "step") busyShow("Making the STEP file…", "True cylinders and cones, joined into one solid. Large parts can take a few minutes");
+  else busyShow("Making the curved STEP…", "Fitting curved surfaces, this can take a minute or two");
+  $("cadBtn").disabled = true;
+  let error = "";
   try {
-    const res = await fetch("/api/step", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: r.id }) });
+    const res = await fetch(kind === "step" ? "/api/step" : "/api/curved", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: r.id, mirror: r.settings.mirror }) });
     const j = await res.json();
     if (!res.ok || j.error) throw new Error(j.error || res.statusText);
     if (lastResult !== r) return;
-    r.info = { ...r.info, ...j.info, seconds: r.info.seconds, notes: [...new Set([...(r.info.notes || []), ...(j.info.notes || [])])], step: true };
-    r.mesh = j.mesh; r.download = j.download; r.download_stl = j.download_stl;
-    showStepPart(r); showViews("step");
-    remember({ part: r.filename, options: { mirror: $("mirror").checked, step: true }, info: r.info });
-  } catch (e) {
-    setStatus(escapeHtml(e.message), "err"); $("makeStep").disabled = false;
+    if (kind === "step") {
+      r.info = { ...r.info, ...j.info, seconds: r.info.seconds, notes: [...new Set([...(r.info.notes || []), ...(j.info.notes || [])])], step: true };
+      r.mesh = j.mesh; r.download = j.download;
+      showInfo(r);
+      remember({ part: r.filename, options: { mirror: r.settings.mirror, step: true, uploaded: !lastPayload.part, fit: r.settings.fit }, info: r.info });
+    } else { r.curvedMesh = j.mesh; r.curvedInfo = j.info; r.download_curved = j.download; }
+    showViews(kind);
+  } catch (e) { error = e.message; } finally { busyHide(); drawMenu(); }
+  if (error && lastResult === r) $("cadNote").textContent = error;
+}
+$("cadBtn").onclick = () => {
+  const r = lastResult, kind = chosen("cad");
+  if (!r || busyTimer) return;
+  if (!(kind === "step" ? r.mesh : r.curvedMesh)) return makeCad(r, kind);
+  saveAs(kind === "step" ? r.download : r.download_curved, zipName(baseName(r), kind === "step" ? ".step" : "-curved.step"));
+};
+function saveAs(url, name) {
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+// files that are only made when asked for: show that something is happening, and what went wrong
+const SLOW = {
+  savePrint: ["Preparing the STL…", ""],
+  saveColour3mf: ["Painting the print in colour…", "The colour 3MF for multicolour printers. A big print can take a minute"],
+  saveUsd: ["Making the USD file…", "The part with its hard edges creased"],
+};
+for (const [id, [title, note]] of Object.entries(SLOW)) $(id).onclick = async e => {
+  e.preventDefault();
+  const a = e.currentTarget, name = a.getAttribute("download"), r = lastResult;
+  if (a.getAttribute("aria-disabled") === "true" || busyTimer) return;
+  busyShow(title, note);
+  try {
+    const res = await fetch(a.href);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    const url = URL.createObjectURL(await res.blob());
+    saveAs(url, name);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (err) {
+    if (lastResult === r) setStatus("Download failed: " + escapeHtml(err.message), "err");
   } finally { busyHide(); }
+};
+// choices are remembered in this browser
+for (const name of ["purpose", "shape", "cad"]) for (const el of document.querySelectorAll(`input[name=${name}]`)) {
+  if (localStorage.getItem("printmybricks." + name) === el.value) el.checked = true;
+  el.addEventListener("change", () => { localStorage.setItem("printmybricks." + name, el.value); drawMenu(); });
 }
-$("makeStep").onclick = makeStep;
-// options: remembered in this browser
-for (const id of ["optStep", "optCurved"]) {
-  $(id).checked = localStorage.getItem("printmybricks." + id) === "1";
-  $(id).onchange = () => localStorage.setItem("printmybricks." + id, $(id).checked ? "1" : "0");
-}
-let lastResult = null, cadMode = null;   // which CAD preview the third pane shows: "step" or "curved"
+$("optColour").checked = localStorage.getItem("printmybricks.optColour") === "1";
+$("optColour").onchange = () => { localStorage.setItem("printmybricks.optColour", $("optColour").checked ? "1" : "0"); drawMenu(); };
+$("mirror").onchange = drawMenu;
+window.addEventListener("pmb-fit", drawMenu);
+window.addEventListener("storage", drawMenu);        // the fit changed in another tab
+$("againBtn").onclick = () => lastPayload && convert(lastPayload, lastLabel);
+let cadMode = null;   // which CAD preview the third pane shows: "step" or "curved"
+drawMenu();
 // LDraw original | Smooth (for printing) | STEP or curved STEP, the last one only once it's made
 function showViews(mode) {
   const r = lastResult;
@@ -358,42 +493,12 @@ function showViews(mode) {
   $("toggleC").hidden = !(have.step && have.curved);
   $("showStep").setAttribute("aria-pressed", cadMode === "step");
   $("showCurved").setAttribute("aria-pressed", cadMode === "curved");
-  $("titleC").textContent = cadMode === "curved" ? "Smooth STEP (curved)" : "STEP";
+  $("titleC").textContent = cadMode === "curved" ? "Curved STEP" : "STEP";
   $("labelC").textContent = cadMode === "curved" ? (r.curvedInfo ? `· ${r.curvedInfo.faces.toLocaleString()} faces` : "")
                                                 : (r.info.faces ? `· ${r.info.faces.toLocaleString()} faces` : "");
   $("labelR").textContent = r.info.smooth ? `· ${r.info.smooth.triangles.toLocaleString()} triangles` : "";
   viewer.then(v => v && v.show(r.id, r.original, r.smooth, cad));
 }
-$("makeCurved").onclick = async () => {
-  const r = lastResult;
-  if (!r) return;
-  const btn = $("makeCurved"), out = $("curvedInfo");
-  btn.disabled = true;
-  out.hidden = false;
-  out.textContent = "Fitting curved surfaces to the smooth part… (this can take a minute or two)";
-  busyShow("Making the smooth STEP…", "Fitting curved surfaces, this can take a minute or two");
-  try {
-    const res = await fetch("/api/curved", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: r.id, mirror: $("mirror").checked})});
-    const j = await res.json();
-    if (!res.ok || j.error) throw new Error(j.error || res.statusText);
-    if (lastResult !== r) return;
-    const i = j.info;
-    out.textContent = `${i.valid && i.solids === 1 ? "One valid solid" : "Not a single valid solid, check it in CAD"}: ` +
-      `${i.nurbs_surfaces} NURBS surfaces, ` + (i.cylinders ? `${i.cylinders} cylinders, ` : "") + `${i.planes} flat faces` + (i.mirrored ? " (one half, mirrored)" : "") + (i.facets ? `, ${i.facets} small facets where a surface didn't fit` : "") +
-      `, within ${Math.max(i.max_fit_error_mm, 0.02)} mm of the smooth mesh · ${i.size_kb.toLocaleString()} KB · ${i.seconds} s`;
-    const a = $("saveCurved");
-    a.href = j.download;
-    a.setAttribute("download", zipName(r.filename.replace(/\.(dat|ldr)$/i, ""), "-curved.step"));
-    a.setAttribute("aria-disabled", "false");
-    a.hidden = false;
-    btn.hidden = true;
-    r.curvedMesh = j.mesh; r.curvedInfo = i;
-    showViews("curved");
-  } catch (e) {
-    out.textContent = "Curved STEP failed: " + e.message;
-    btn.disabled = false;
-  } finally { busyHide(); }
-};
 $("showStep").onclick = () => showViews("step");
 $("showCurved").onclick = () => showViews("curved");
 function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
@@ -481,6 +586,13 @@ const viewer = (async () => {
       g.setAttribute("position", new THREE.Float32BufferAttribute(smooth.position, 3));
       g.setIndex(smooth.index);
       const ng = g.toNonIndexed(); g.dispose(); ng.computeVertexNormals();
+      if (smooth.colours) {           // prints in colour: each triangle its print colour (0 = the part)
+        const pal = smooth.palette.map((c, k) => k ? new THREE.Color(c) : ldraw);
+        const n = ng.getAttribute("position").count, col = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) pal[smooth.colours[Math.floor(i / 3)]].toArray(col, i * 3);
+        ng.setAttribute("color", new THREE.BufferAttribute(col, 3));
+        return [new THREE.Mesh(ng, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5, metalness: 0, side: THREE.DoubleSide }))];
+      }
       return [new THREE.Mesh(ng, new THREE.MeshStandardMaterial({ color: 0xd9b35b, roughness: .5, metalness: 0, side: THREE.DoubleSide }))];
     }
     function put(pane, objs) {
@@ -502,7 +614,9 @@ const viewer = (async () => {
       // orig: LDraw mesh, smooth: smooth mesh, cad: STEP or curved STEP preview (or null).
       // The camera is only reset when a new part is shown.
       show(key, orig, smooth, cad) {
-        const left = orig ? build(orig, () => ldraw, 1) : [];
+        const printCol = {};          // prints in colour: LDraw's own print colours on the left too
+        const left = orig ? build(orig, orig.colours ? i => { const c = orig.colours[Math.floor(i / 3)];
+          return c ? (printCol[c] = printCol[c] || new THREE.Color(c)) : ldraw; } : () => ldraw, 1) : [];
         const mid = smooth ? buildSmooth(smooth) : [];
         const right = cad ? build(cad, i => cad.curved[i] ? curved : flat, 25) : [];
         put(panes[0], left); put(panes[1], mid); put(panes[2], right);
