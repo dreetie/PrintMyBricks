@@ -15,6 +15,10 @@ The focus is **fast, smooth, printable parts**:
   The mesh is closed so it goes straight into the slicer. A part takes seconds.
 * **Whole models print per colour.** Drop an `.ldr`, `.mpd` or Mecabricks `.zmbx` model and get one 3MF per colour,
   laid out on your printer's build plate, plus a parts list.
+* **Prints in colour (optional).** For multicolour printers, printed parts (minifig faces and torsos, printed tiles
+  and dishes) can keep their print as painted colours in a 3MF that Orca Slicer, Bambu Studio, Snapmaker Orca and
+  PrusaSlicer read. STL has no colour, so this is 3MF only.
+* **Prints as SVG.** The print of a tile, torso, slope or dish as a flat drawing in mm, with a layer per colour.
 * **STEP is opt-in.** For a single part or a small assembly (a minifig) you can also make a STEP solid with true
   cylinders and merged flat faces, or an experimental *smooth STEP* made of real curved (NURBS) surfaces. These are
   slower (seconds to minutes per part), so they are only made when you ask.
@@ -40,8 +44,9 @@ Open **http://localhost:8080** and stop it with Ctrl+C. Docker works with the sa
 
 * **The parts library.** The build downloads the official LDraw library (and the unofficial one, used for models)
   into the image. The **Update library** button on the page fetches the newest one.
-* **The `/data` volume** keeps library updates, fit profiles, saved printers and the cache of converted model parts between runs. Without
-  `-v printmybricks-data:/data` everything still works, but updates and the cache last only until the container stops.
+* **The `/data` volume** keeps library updates, fit profiles, saved printers and the cache of converted model parts
+  between runs. Without `-v printmybricks-data:/data` everything still works, but all of that lasts only until the
+  container stops.
 * **Your own library** (for example LeoCAD's unzipped `library.bin`, or an LDraw `complete.zip`): add
   `-v /path/to/ldraw:/ldraw:ro,Z`.
 * **After pulling new code**, rebuild with `podman build -t printmybricks .`. `--no-cache` also bakes in the newest library.
@@ -63,24 +68,45 @@ After a rebuild, remove it with `podman rm -f printmybricks` and create it again
 Type a part number or name (`3001`, `brick 2 x 4`) and pick it, or drop your own `.dat` file. The screenshot at the
 top of this page shows this tab.
 
-* **Previews.** The LDraw original, the smooth part and, once made, the STEP side by side. Previews open on Smooth.
-  In the STEP view grey faces are flat and blue faces are true curves.
-* **Save smooth STL** for 3D printing. Printed parts (a helmet with stripes, a head with a face) come out as smooth
-  as the plain part: the print is ignored. **Save smooth OBJ** is the same shape as quads.
-* **Fit and scale.** Pick a fit profile and a print scale (see [Fit](#fit)); every download of the part uses them.
-* **Mirror symmetric parts** (on by default) builds a mirror-symmetric part from one half, so both sides are exactly
-  alike. LDraw often builds the two sides slightly differently. Parts that aren't symmetric are left as they are.
-* **Blender.** **Save USD (Blender)** is the easiest way in and needs no add-on: *File > Import > Universal Scene
-  Description* brings in the part with creases and a Subdivision modifier. **Save OBJ (quads)** is LDraw's own mesh as
-  quads; with the Blender add-on (link on the page, or `printmybricks/static/printmybricks_import.py`) the creases come along.
-* **STEP (opt-in).** Click **Make STEP file**, or tick *Also make the STEP file* to always get it. Then **Save STEP
-  file** and **Save STL (from STEP)** appear. **Make smooth STEP (curved)** (experimental, up to a minute or two) turns
-  the smooth part into real curved surfaces: flat faces stay planes, round walls become true cylinders, and each
-  smooth area becomes one NURBS surface. It's meant for sculpted parts; for bricks and Technic parts the normal STEP is
-  usually better.
+Then say what you need it for. The page only shows the choices and downloads that go with it. An orange button with an
+arrow is a file that's ready to download, a blue one still has to be made (STEP), and a faded one isn't available yet.
+
+* **3D printing.** Choose the shape. *Smooth* (the default) rounds the part, and printed parts (a helmet with stripes,
+  a head with a face) come out as smooth as the plain part. *Original shape* keeps LDraw's own facets, with finer circles
+  and closed gaps so it can be printed; a few detailed parts can still have a small gap. The button follows that choice:
+  **Download smooth STL** or **Download original STL**. Pick a fit profile and a print scale here too (see [Fit](#fit)); every download of the part uses them.
+* **Parts with a print** get two more downloads there:
+  * **Download colour 3MF** is the part with its print in colour, for multicolour printers: smooth or original shape,
+    as chosen for the STL. Filament 1 is the part itself, then the print colours (the page lists them). Smoothing moves
+    the surface at most a few tenths of a mm, and the print is laid onto the smooth surface itself, so it stays where
+    it was.
+  * **Download decal (SVG)** is the print as a flat drawing, true to size in mm and with a layer per colour, for
+    Inkscape, a cutting plotter or your own decals. A part printed on two sides gives two files. The part's own colour
+    is left see-through. Prints that go far round a curve (many minifig heads, helmets) can't be drawn yet; the page
+    says so.
+* **CAD.** **Make STEP file** makes the solid, which can take a few minutes; the same button then downloads it.
+  *Standard* has true cylinders and flat faces and is best for bricks and Technic. *Curved* (experimental) turns the
+  smooth part into real curved surfaces: flat faces stay planes, round walls become true cylinders, and each smooth area
+  becomes one NURBS surface. It's meant for sculpted parts such as heads and helmets.
+* **Blender.** **Download USD** is the easiest way in and needs no add-on: *File > Import > Universal Scene Description*
+  brings in the part with creases and a Subdivision modifier. **Download smooth OBJ** is the finished smooth mesh.
+  **Download original OBJ** is LDraw's own mesh as quads; with the Blender add-on (link on the page, or
+  `printmybricks/static/printmybricks_import.py`) the creases come along.
+
+![A torso with a striped print: the LDraw original next to the smooth part in colour, with the colour 3MF and decal downloads](docs/print-colours.png)
+
+Also on this page:
+
+* **Previews.** The LDraw original, the smooth part and, once made, the STEP side by side. In the STEP view grey faces
+  are flat and blue faces are true curves.
+* **Convert again** appears when you change the fit, the scale or an advanced setting after converting: the files still
+  have the old settings until you press it.
+* **Advanced.** *Make both halves of symmetric parts exactly alike* (on by default) builds a mirror-symmetric part from
+  one half. LDraw often builds the two sides slightly differently. Parts that aren't symmetric are left as they are.
+  *Show prints in colour in the previews* paints the print while converting, which is slower.
 * **Every download is a zip** with the file and `<part>.credits.txt`, the authors and licence of the LDraw files it was
   made from (see [Licences and trademarks](#licences-and-trademarks)), so a bare STL, STEP, OBJ or USD never leaves the
-  app without its credits. **Save credits** gives the credits file on its own.
+  app without its credits.
 
 ### Models
 
@@ -110,6 +136,10 @@ than one model (alternate builds) let you pick one. Not every set has an OMR mod
    a single 3MF also downloads as a zip, with the credits file next to it.
 5. **Fit and scale.** Pick a fit profile and a print scale (see [Fit](#fit)). Tune fit in your slicer first (X-Y
    hole and contour compensation, elephant foot).
+6. **Prints in colour (multicolour printers).** Off by default. Tick it and printed parts keep their print, painted
+   in its colours, in the plate files and the all-colours 3MF. The file list shows which filament is which colour
+   (filament 1 is the plate's own colour). Orca Slicer and Snapmaker Orca say the file loads as *geometry only*
+   (it's a PrusaSlicer-style 3MF) and add the filaments the paint needs; give them the colours from the list.
 
 In the 3D view, hover over a part to see its number; click to copy it.
 
@@ -190,6 +220,8 @@ Where things live:
 | `curved.py` | Smooth STEP with NURBS surfaces |
 | `meshexport.py` | OBJ, USD and STL writers |
 | `assembly.py`, `xlsx.py` | Models tab: 3MF per colour, Excel list |
+| `printcolours.py` | Prints in colour: the mesh cut along the print, a colour per triangle, for multicolour 3MF |
+| `printsvg.py` | The print as a flat SVG drawing |
 | `clearance.py`, `fittest.py` | Fit per kind of connection, print scale, the fit gauge strips |
 | `mecabricks.py` | Mecabricks import |
 | `omr.py` | Models tab: search and download sets from the LDraw Official Model Repository |
@@ -205,12 +237,12 @@ podman run --rm -v "$PWD":/out:Z printmybricks python -m printmybricks.cli 3001.
 
 The single-part command line always writes the STEP file (unlike the web page). Add `--smooth` for the smooth
 STL/OBJ (`--smooth 4` for one more subdivision level), `--stl` (STL from the STEP), `--obj` (quad OBJ), `--usd`,
-`--curved` (smooth STEP), `--no-mirror`, `--scale 1.2`, `--fit profile.json` (downloaded from the Fit tab) or
+`--curved` (smooth STEP), `--svg` (the print as a drawing), `--no-mirror`, `--scale 1.2`, `--fit profile.json` (downloaded from the Fit tab) or
 `--fit stud=0.1 --fit pinhole=0.15`, and `--stud-clearance` / `--hole-clearance` (everything at once). Each part prints
 one JSON line with the result.
 
 Whole models: `python -m printmybricks.assembly model.mpd --plate 256x256x256 -o out` (add `--shape
-mesh|auto|solid|smooth`, `--one-file`, `--gap 3`, `--fit` and `--scale` as above, or `--list` for only the parts list).
+mesh|auto|solid|smooth`, `--one-file`, `--print-colours`, `--gap 3`, `--fit` and `--scale` as above, or `--list` for only the parts list).
 Fit gauges: `python -m printmybricks.fittest -o out --fit profile.json` (`--rows`, `--cells 5`, `--step 0.06`, `--partners`, `--scale`, `--shape`).
 Mecabricks: `python -m printmybricks.mecabricks model.zmbx` writes an `.mpd` and the report.
 
@@ -222,16 +254,29 @@ Without a container, Python 3.10+ works too: `pip install -e .`, then `printmybr
 lines on curved surfaces. The smooth output is Loop subdivision of LDraw's triangles with every hard edge creased; flat
 faces stay exactly flat. Before smoothing, the gaps in LDraw's mesh are closed: faces under studs and tubes are cut
 along the circles, T-junctions are split and small holes are capped. Bricks and Technic parts move less than 0.1 mm;
-sculpted parts round off by up to about 0.25 mm. Most parts come out watertight; some big or decorated parts with
-overlapping surfaces keep small gaps that slicers repair on import.
+sculpted parts round off by up to about 0.25 mm. Gaps that closing can't mend (decorated parts whose pieces don't
+quite meet) get a small fan over each hole, so the smooth mesh is watertight too.
 
 **STEP solid.** LDraw's circle primitives (studs, cylinders, discs, rings, cones) become true cylinders, cones and
 arcs, coplanar triangles merge into one face, and the pieces are closed and united into one solid with OpenCASCADE.
 LDraw's BFC winding decides what is inside. Parts with gaps are rebuilt from the closed mesh. Output is in millimetres
 (1 LDU = 0.4 mm), Z up, with the LDraw part origin.
 
+**Prints in colour.** LDraw draws a print as extra polygons in fixed colours on the part's surface. Each triangle of
+the print mesh gets the colour of the nearest LDraw polygon that faces the same way. A smooth mesh is first cut along
+the print's outlines: where colours meet, its triangles are split (to about 0.1 mm) and then cut at the border, so a
+straight print edge stays straight. The surface doesn't move and stays closed; the file gets bigger (3961ps0: 133k to
+650k triangles). LDraw's own shape already has its triangles along the outlines and is used as it is. The 3MF carries
+the colours as `paint_color` (Orca, Bambu), `slic3rpe:mmu_segmentation` (PrusaSlicer) and 3MF colour groups.
+
+**Prints as SVG.** The same polygons, looked at square onto each printed side and joined into one shape per colour.
+Flat prints keep their exact size; on a slightly curved surface (dishes, the edges of a torso) the drawing is what you
+see from there, so it gets a little narrower where the surface turns away. LDraw's curves are short straight lines,
+and so are the ones in the drawing.
+
 **Known limits.** Tori, spheres and hand-modelled curves stay faceted in the normal STEP. The minifig hand (3820) and
-a few hats don't give a valid STEP solid. Printed parts are converted as plain geometry, and a model's parts print in
+a few hats don't give a valid STEP solid. In a smooth colour 3MF, the edge of a print can have a tiny notch here and
+there, mostly where it meets an edge of the part. Printed parts are converted as plain geometry (unless *prints in colour* is on), and a model's parts print in
 their own orientation (studs up), which you may want to turn in the slicer.
 
 ## Licences and trademarks
@@ -249,7 +294,7 @@ The repository holds only code: the data and libraries below are downloaded when
 |---|---|---|
 | [LDraw parts library](https://www.ldraw.org) (official and unofficial) | CC BY 4.0 (a few files CC BY 2.0) | the part shapes everything is made from |
 | [OCP](https://github.com/CadQuery/OCP) / [Open CASCADE Technology](https://dev.opencascade.org) | LGPL 2.1 (with OCCT's exception) | STEP solids; installed from PyPI, not changed |
-| [NumPy](https://numpy.org), [SciPy](https://scipy.org), [NetworkX](https://networkx.org) | BSD | geometry |
+| [NumPy](https://numpy.org), [SciPy](https://scipy.org), [NetworkX](https://networkx.org), [Shapely](https://shapely.readthedocs.io) (with [GEOS](https://libgeos.org), LGPL) | BSD | geometry |
 | [three.js](https://threejs.org) | MIT | 3D previews in the browser |
 | [Rebrickable](https://rebrickable.com) element list | Rebrickable's terms | matching renumbered Mecabricks parts |
 | [LDraw Official Model Repository](https://library.ldraw.org/omr) models | CC BY 4.0 (older ones CC BY 2.0) | sets found with the Models search, downloaded when picked |
@@ -257,7 +302,7 @@ The repository holds only code: the data and libraries below are downloaded when
 
 **LDraw credits.** A mesh or CAD model converted from the LDraw library counts as an adaptation under CC BY. Every
 conversion therefore comes with a credits file, `<part>.credits.txt`, which is in every download zip (single parts and
-models; **Save credits** also gives it on its own)
+models)
 listing the authors and licence of every library file used and what the converter changed. Keep it with the file when
 you share or publish a part. A short credit line is also written into every exported file where the format has room for
 it: the STEP header, the 3MF metadata (Designer, Copyright, LicenseTerms), a comment in OBJ and USD files and the

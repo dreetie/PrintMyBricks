@@ -1602,6 +1602,12 @@ def build_curved(seg, log=print, solid=True, facet=()):
     stats["faceted_regions"] = len(facet)
     if not solid:
         return shell, stats
+    shells = _split_shells(shell)
+    if len(shells) > 1:
+        try:
+            return _solid_from_shells(shells), stats
+        except Exception as e:
+            log(f"  pieces not joined: {e}")
     try:
         sol = BRepBuilderAPI_MakeSolid(shell).Solid()
         fix = ShapeFix_Solid(sol)
@@ -1682,12 +1688,65 @@ def _mirror_and_join(shell, axis, tol=0.01):
     sew.Add(other)
     sew.Perform()
     shells = list(_iter(sew.SewedShape(), TopAbs_SHELL))
-    if len(shells) != 1:
+    if not shells:
         return None
-    sol = BRepBuilderAPI_MakeSolid(TopoDS.Shell_s(shells[0])).Solid()
-    fix = ShapeFix_Solid(sol)
-    fix.Perform()
-    return fix.Solid()
+    try:
+        return _solid_from_shells(shells)
+    except Exception:
+        return None
+
+
+def _split_shells(shell, tol=1e-4):
+    """The connected pieces of a shell, as separate shells. A part can have pieces
+    that only touch or overlap another one (solid studs standing on the flat top of
+    dish 3961): one shell holding all of them is not a valid solid."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Sewing
+    from OCP.TopAbs import TopAbs_SHELL
+    from .builder import _iter
+    sew = BRepBuilderAPI_Sewing(tol)
+    sew.Add(shell)
+    sew.Perform()
+    shells = list(_iter(sew.SewedShape(), TopAbs_SHELL))
+    return shells if len(shells) > 1 else [shell]
+
+
+def _solid_from_shells(shells):
+    """One solid from closed shells: each becomes a solid, and pieces that touch or
+    overlap (a stud on a plate) are fused into one."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+    from OCP.ShapeFix import ShapeFix_Solid
+    from OCP.TopoDS import TopoDS
+    from OCP.TopTools import TopTools_ListOfShape
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from .builder import _volume
+    solids = []
+    for sh in shells:
+        fix = ShapeFix_Solid(BRepBuilderAPI_MakeSolid(TopoDS.Shell_s(sh)).Solid())
+        fix.Perform()
+        solids.append(fix.Solid())
+    if len(solids) == 1:
+        return solids[0]
+    solids.sort(key=lambda x: -abs(_volume(x)))
+    args, tools = TopTools_ListOfShape(), TopTools_ListOfShape()
+    args.Append(solids[0])
+    for x in solids[1:]:
+        tools.Append(x)
+    fuse = BRepAlgoAPI_Fuse()
+    fuse.SetArguments(args)
+    fuse.SetTools(tools)
+    fuse.SetFuzzyValue(1e-4)
+    fuse.Build()
+    if not fuse.IsDone():
+        raise RuntimeError("could not join the pieces of the part")
+    vols = [abs(_volume(x)) for x in solids]
+    out = fuse.Shape()
+    v = _volume(out)
+    # the union is at least the biggest piece and at most all of them together; anything
+    # else (a piece that is really a cavity, a shell that isn't closed) is not a fix
+    if not BRepCheck_Analyzer(out).IsValid() or not max(vols) * 0.999 <= v <= sum(vols) * 1.001:
+        raise RuntimeError("the pieces of the part don't join into one solid")
+    return out
 
 
 def _set_tolerances(shell, faces, samples=23):

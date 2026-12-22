@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Turn LDraw parts and models into printable smooth STL, 3MF per colour, Blender meshes and STEP"
 license = { text = "AGPL-3.0-or-later" }
 requires-python = ">=3.10"
-dependencies = ["numpy", "scipy", "networkx", "cadquery-ocp==7.9.3.1.1"]
+dependencies = ["numpy", "scipy", "networkx", "shapely>=2.1", "cadquery-ocp==7.9.3.1.1"]
 
 [project.scripts]
 printmybricks = "printmybricks.cli:main"

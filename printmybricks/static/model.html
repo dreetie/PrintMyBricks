@@ -153,6 +153,10 @@
         straight bricks and plates stay fast meshes. Fast mesh: LDraw's own shape with fine circles, closed for printing,
         well under a second per part. STEP solid: true cylinders, but seconds to minutes per part.
         Smooth: every part rounded.</div>
+      <label class="row"><input id="printColours" type="checkbox"> Prints in colour (multicolour printers)</label>
+      <div class="hint">Off: every part is one colour. On: printed parts (minifig faces and torsos, printed tiles and
+        dishes) keep their print, painted in its colours in the 3MF files. Orca Slicer, Bambu Studio, Snapmaker Orca and
+        PrusaSlicer read it as painted filaments; the file list says which filament is which colour.</div>
     </section>
     <section>
       <h2>3. Fit and scale (optional)</h2>
@@ -470,11 +474,11 @@ $("go").onclick = async () => {
   try {
     const res = await fetch("/api/model/export", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: model.id, plate_x: +$("px").value, plate_y: +$("py").value, plate_z: +$("pz").value,
-        gap: +$("gap").value, fit: PMBFit.current(), shape: $("shape").value, split: $("split").value === "1" }) });
+        gap: +$("gap").value, fit: PMBFit.current(), shape: $("shape").value, split: $("split").value === "1", print_colours: $("printColours").checked }) });
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || res.statusText);
     lastExport = { model: model.name || model.filename || "", options: JSON.parse(JSON.stringify({ plate: [+$("px").value, +$("py").value, +$("pz").value],
-      gap: +$("gap").value, fit: PMBFit.current(), shape: $("shape").value, split: $("split").value === "1" })) };
+      gap: +$("gap").value, fit: PMBFit.current(), shape: $("shape").value, split: $("split").value === "1", print_colours: $("printColours").checked })) };
     poll(r.job);
   } catch (e) { busyHide(); status($("status"), esc(e.message), "err"); $("go").disabled = false; }
 };
@@ -511,7 +515,8 @@ function done(r) {
   status($("status"), `Done in ${r.seconds} s: ${r.instances} parts from ${r.unique_parts} conversions.` + esc(fit + scaleNote), r.problems.length ? "warn" : "ok");
   $("files").innerHTML = `<li><a class="btn" href="${r.zip_url}" download>Download all (zip)</a></li>` +
     r.files.map(f => `<li>${f.rgb ? `<span class="sw" style="background:${f.rgb}"></span>` : ""}<a href="${f.url}" download>${esc(f.file)}${f.file.endsWith(".3mf") ? " (zip)" : ""}</a>` +
-      (f.parts && f.rgb ? ` <span class="hint">${f.parts} parts</span>` : "") + `</li>`).join("");
+      (f.parts && f.rgb ? ` <span class="hint">${f.parts} parts</span>` : "") +
+      (f.filaments ? ` <span class="hint">filaments: ${f.filaments.map((n, i) => `${i + 1} ${esc(n)}`).join(", ")}</span>` : "") + `</li>`).join("");
   $("filesHint").hidden = false;
   $("problems").innerHTML = r.problems.concat(r.notes).map(esc).join("<br>") + (r.preview && r.preview.simplified ?
     (r.problems.length || r.notes.length ? "<br>" : "") + `<span class="hint">The 3D view shows ${r.preview.simplified} big part(s) simplified, ` +

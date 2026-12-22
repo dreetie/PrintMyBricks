@@ -3,6 +3,7 @@
 Run:  python -m printmybricks.web   (then open http://localhost:8080)
 Uses only the Python standard library on top of the converter itself.
 """
+import glob
 import io
 import json
 import os
@@ -33,7 +34,7 @@ from .cli import build_shape, write_step, write_stl
 from .builder import _iter, LDU_MM
 from .parser import flatten
 from .meshexport import write_obj, hires_flatten
-from .smooth import blender_cage, cage_mesh, write_smooth, write_usd
+from .smooth import blender_cage, cage_mesh, write_smooth, write_smooth_stl, write_usd
 
 HERE = os.path.dirname(__file__)
 WORK = os.environ.get("PRINTMYBRICKS_WORK", os.path.join(tempfile.gettempdir(), "printmybricks"))
@@ -214,10 +215,11 @@ def _step_worker(conn, part_path, out, name, fit=None):
         conn.close()
 
 
-def _worker(conn, part_path, out, name, mirror=True, step=False, fit=None):
+def _worker(conn, part_path, out, name, mirror=True, step=False, fit=None, colour=False):
     """Runs in a child process, so a crash or hang in the CAD kernel can't take
     the web server down with it. Without step only the meshes are made (fast).
-    fit: print fit (clearance.py): per-feature clearance and print scale."""
+    fit: print fit (clearance.py): per-feature clearance and print scale.
+    colour: a printed part also gets its colour 3MF and print colours in the previews."""
     t0 = time.time()
     try:
         shape = None
@@ -229,19 +231,36 @@ def _worker(conn, part_path, out, name, mirror=True, step=False, fit=None):
             plain = flatten(LIB, part_path)
             info = {"part": os.path.basename(part_path), "title": plain.title, "missing": sorted(plain.missing), "notes": []}
         info["step"] = step
+        info["print_colours"] = print_colour_names(part_path)
         flat = hires_flatten(LIB, part_path, fit)
         info["fit"] = getattr(flat, "clearance", None)
+        if info["print_colours"]:
+            info["print_svg"] = print_svgs(part_path, os.path.splitext(out)[0], os.path.splitext(name)[0],
+                                           flat.print_scale)
         cage = cage_mesh(flat)
         info["obj"] = write_obj(flat, os.path.splitext(out)[0] + ".obj", os.path.splitext(name)[0], cage)
         # the USD for Blender is made when it's downloaded (a few seconds that most conversions don't need)
+        keep = []
         info["smooth"], smooth = write_smooth(flat, os.path.splitext(out)[0], os.path.splitext(name)[0],
-                                              SMOOTH_LEVELS, mirror)
+                                              SMOOTH_LEVELS, mirror, keep)
+        if colour and info["print_colours"]:
+            # the smooth part just made, painted: the 3MF is ready and the preview shows it
+            from .smooth import _to_mm_zup
+            Vs, Ts = keep[0]
+            tc = time.time()
+            palette, tri_col, P = write_colour_3mf(part_path, os.path.splitext(out)[0] + "-colours.3mf",
+                                                   os.path.splitext(name)[0], fit, (_to_mm_zup(Vs), np.asarray(Ts)))
+            # the smooth preview shows the mesh as cut along the print, in colour
+            smooth = {"position": np.round(P.reshape(-1, 3), 3).ravel().tolist(),
+                      "index": list(range(len(P) * 3)), "palette": palette, "colours": tri_col}
+            info["colour_seconds"] = round(time.time() - tc, 1)
         from .credits import write_credits
         write_credits(name, flatten(LIB, part_path).files | flat.files,
                       os.path.splitext(out)[0] + ".credits.txt",
-                      ["smooth STL", "smooth OBJ", "OBJ", "USD", "STEP", "STL", "smooth STEP"])
+                      ["smooth STL", "original STL", "smooth OBJ", "OBJ", "USD", "STEP", "STL", "smooth STEP", "colour 3MF",
+                       "SVG of the print"])
         info["seconds"] = round(time.time() - t0, 1)
-        original = original_mesh(part_path, flat.print_scale)
+        original = original_mesh(part_path, flat.print_scale, colour)
         info["ldraw_triangles"] = len(original["position"]) // 9 if original else 0
         conn.send({"ok": True, "info": info, "mesh": preview_mesh(shape) if shape is not None else None, "original": original,
                    "smooth": smooth})
@@ -253,23 +272,111 @@ def _worker(conn, part_path, out, name, mirror=True, step=False, fit=None):
         conn.close()
 
 
-def original_mesh(part_path, scale=1.0):
+PART_COLOUR = 71          # light bluish grey: the part's own colour in a colour 3MF (filament 1)
+
+
+def print_colour_names(part_path):
+    """Names of the colours printed on a part (minifig face, torso, printed tile), [] for none."""
+    from .printcolours import print_colours
+    from .assembly import load_colours, colour_info
+    codes = print_colours(flatten(LIB, part_path))
+    if not codes:
+        return []
+    colours = load_colours(LIB)
+    return [colour_info(colours, c)[0] for c in codes]
+
+
+def print_svgs(part_path, base, name, scale=1.0):
+    """The print as flat drawings, <base>-print-<side>.svg (printsvg.py). Returns which
+    sides were drawn and notes on what wasn't; a failure is only a note, the part itself
+    is fine without them."""
+    from .assembly import load_colours
+    from .printsvg import write_print_svgs
+    try:
+        r = write_print_svgs(hires_flatten(LIB, part_path), load_colours(LIB), base, name, scale)
+        return {"views": r["views"], "notes": r["notes"]}
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return {"views": [], "notes": [f"The SVG of the print failed: {e}"]}
+
+
+def write_colour_3mf(part_path, out, name, fit=None, mesh=None, smooth=True):
+    """The part with its print in colour, for multicolour printers (printcolours.py):
+    filament 1 is the part itself, the next ones the print colours. smooth: the smooth
+    part, cut along the print's outlines; else LDraw's own shape (original STL).
+    mesh: the smooth (V mm Z up, T) when already made. Returns (palette, the colour
+    filament of every triangle, the triangles n x 3 x 3 mm) for the preview."""
+    from .assembly import part_paint, paint_rgb, paint_palette, load_colours, colour_info, write_3mf
+    from .printcolours import BASE
+    colours = load_colours(LIB)
+    if mesh is not None:
+        V, T = mesh
+    elif smooth:
+        from .assembly import make_part_mesh
+        V, T = make_part_mesh(LIB, part_path, fit, "smooth")[:2]
+    else:
+        from .smooth import _to_mm_zup
+        V, T = original_print_mesh(part_path, fit)
+        V = _to_mm_zup(V)
+    painted = part_paint(LIB, part_path, V, T, fit, cut=smooth)
+    if painted is not None:
+        V, T, paint = painted
+        paint = paint_rgb(paint, colours)
+    else:
+        paint = [BASE] * len(T)
+    own = colour_info(colours, PART_COLOUR)[1]
+    palette = [own] + [c for c in paint_palette(paint) if c != own]
+    centre = [(V[:, 0].min() + V[:, 0].max()) / 2, (V[:, 1].min() + V[:, 1].max()) / 2, V[:, 2].min()]
+    write_3mf(out, {"part": (name, V - centre, T, own, paint)}, [("part", np.eye(3), np.zeros(3))], name,
+              palette=palette)
+    return palette, [0 if c is BASE else palette.index(c) for c in paint], V[T]
+
+
+def write_original_stl(part_path, out, name, fit=None):
+    """The part in LDraw's own shape (not smoothed), for printing: circles are refined and
+    every gap is closed, like the fast mesh of the Models tab."""
+    V, T = original_print_mesh(part_path, fit)
+    write_smooth_stl(V, T, out, name)
+
+
+def original_print_mesh(part_path, fit=None):
+    """The mesh of the original STL: (V LDU, LDraw frame, print scale; T)."""
+    from .solidify import closed_triangles
+    from .assembly import weld
+    flat = hires_flatten(LIB, part_path, fit)
+    tris = closed_triangles(flat)
+    if not len(tris):
+        raise RuntimeError("this part has no surface to print")
+    V = np.concatenate([np.asarray(t, float) for t in tris]) * flat.print_scale
+    return weld(V, np.arange(len(V)).reshape(-1, 3), 1e-4 / LDU_MM)
+
+
+def original_mesh(part_path, scale=1.0, colour=False):
     """The part exactly as LDraw describes it (triangles and quads), in the same
-    mm / Z-up frame as the STEP output, for the side-by-side preview."""
+    mm / Z-up frame as the STEP output, for the side-by-side preview.
+    colour: also the print colour of each triangle ('#RRGGBB', None = the part's own)."""
     flat = flatten(LIB, part_path)
-    tris = []
+    tris, cols = [], []
     for poly in flat.polygons:
         p = poly.pts
         for k in range(1, len(p) - 1):
             tris.append((p[0], p[k], p[k + 1]))
+            cols.append(poly.color)
     if not tris:
         return None
     V = np.array(tris, dtype=float)                       # (n, 3, 3) in LDU, Y down
     V = np.stack([V[..., 0], V[..., 2], -V[..., 1]], axis=-1) * LDU_MM * scale   # -> mm, Z up
     n = np.cross(V[:, 1] - V[:, 0], V[:, 2] - V[:, 0])
     n /= np.linalg.norm(n, axis=1)[:, None] + 1e-12
-    return {"position": np.round(V.reshape(-1, 3), 3).ravel().tolist(),
-            "normal": np.round(np.repeat(n, 3, axis=0), 3).ravel().tolist()}
+    out = {"position": np.round(V.reshape(-1, 3), 3).ravel().tolist(),
+           "normal": np.round(np.repeat(n, 3, axis=0), 3).ravel().tolist()}
+    if colour and any(c not in (16, 24) for c in cols):
+        from .assembly import load_colours, colour_info
+        colours = load_colours(LIB)
+        names = {c: colour_info(colours, c)[1] for c in set(cols) if c not in (16, 24)}
+        out["colours"] = [names.get(c) for c in cols]
+    return out
 
 
 def run_step(rid):
@@ -308,7 +415,7 @@ def run_step(rid):
             "download_stl": f"/api/download/{rid}?format=stl"}
 
 
-def run_conversion(part_path, download_name, mirror=True, step=False, fit=None):
+def run_conversion(part_path, download_name, mirror=True, step=False, fit=None, colour=False):
     import multiprocessing as mp
     rid = uuid.uuid4().hex
     out = os.path.join(WORK, rid + ".step")
@@ -317,7 +424,7 @@ def run_conversion(part_path, download_name, mirror=True, step=False, fit=None):
     with _convert_lock:
         ctx = mp.get_context("fork")
         parent, child = ctx.Pipe(duplex=False)
-        proc = ctx.Process(target=_worker, args=(child, part_path, out, download_name, mirror, step, fit),
+        proc = ctx.Process(target=_worker, args=(child, part_path, out, download_name, mirror, step, fit, colour),
                            daemon=True)
         proc.start()
         child.close()
@@ -355,9 +462,13 @@ def run_conversion(part_path, download_name, mirror=True, step=False, fit=None):
     return {"id": rid, "download": f"/api/download/{rid}", "download_stl": f"/api/download/{rid}?format=stl",
             "download_obj": f"/api/download/{rid}?format=obj",
             "download_smooth_stl": f"/api/download/{rid}?format=smooth_stl",
+            "download_original_stl": f"/api/download/{rid}?format=original_stl",
             "download_smooth_obj": f"/api/download/{rid}?format=smooth_obj",
             "download_usd": f"/api/download/{rid}?format=usd",
             "download_credits": f"/api/download/{rid}?format=credits",
+            "download_colour_3mf": f"/api/download/{rid}?format=colour_3mf",
+            "download_colour_original_3mf": f"/api/download/{rid}?format=colour_original_3mf",
+            "download_print_svg": f"/api/download/{rid}?format=print_svg",
             "filename": download_name,
             "info": info, "mesh": msg["mesh"], "original": msg.get("original"), "smooth": msg.get("smooth")}
 
@@ -425,7 +536,7 @@ def _cleanup(max_age=3600):
             _results.pop(rid, None)
             _parts.pop(rid, None)
             _fits.pop(rid, None)
-            for p in [path] + [os.path.splitext(path)[0] + e for e in (".stl", ".obj", "-smooth.stl", "-smooth.obj", ".usda", "-curved.step", ".credits.txt")]:
+            for p in [path] + glob.glob(os.path.splitext(path)[0] + "-print-*.svg") + [os.path.splitext(path)[0] + e for e in (".stl", ".obj", "-smooth.stl", "-original.stl", "-smooth.obj", ".usda", "-curved.step", ".credits.txt", "-colours.3mf", "-original-colours.3mf")]:
                 try:
                     os.remove(p)
                 except OSError:
@@ -520,7 +631,7 @@ def omr_credit(body):
             "source": f"LDraw.org Official Model Repository, {omr.BASE}/library/omr/{urllib.parse.quote(file_name)}"}
 
 
-def _run_model_job(jid, mid, plate, gap, clearance, shape, split):
+def _run_model_job(jid, mid, plate, gap, clearance, shape, split, print_colours=False):
     from .assembly import export
     job = _jobs[jid]
     path, model, name, _ = _models[mid]
@@ -533,7 +644,7 @@ def _run_model_job(jid, mid, plate, gap, clearance, shape, split):
             cache = os.path.join(DATA if os.path.ismount(DATA) else WORK, "meshes")
             out = os.path.join(WORK, "model-" + jid)
             res = export(LIB, model, out, plate, gap, clearance, shape, cache, WORKERS, progress, name,
-                         split)
+                         split, print_colours)
         for f in res["files"]:
             f["url"] = f"/api/model/file/{jid}/{f['file']}"
         res["zip_url"] = f"/api/model/file/{jid}/{res['zip']}"
@@ -680,7 +791,8 @@ def start_model_job(body):
     from .assembly import SHAPES
     shape = body.get("shape") if body.get("shape") in SHAPES else "mesh"
     threading.Thread(target=_run_model_job, args=(jid, mid, plate, gap, clearance, shape,
-                                                  body.get("split", True) is not False), daemon=True).start()
+                                                  body.get("split", True) is not False,
+                                                  body.get("print_colours") is True), daemon=True).start()
     return {"job": jid}
 
 
@@ -863,9 +975,19 @@ class Handler(BaseHTTPRequestHandler):
             # format -> (content type, file suffix)
             types = {"step": ("application/step", ".step"), "stl": ("model/stl", ".stl"),
                      "obj": ("model/obj", ".obj"), "smooth_stl": ("model/stl", "-smooth.stl"),
+                     "original_stl": ("model/stl", "-original.stl"),
                      "smooth_obj": ("model/obj", "-smooth.obj"), "usd": ("model/vnd.usda", ".usda"),
                      "curved": ("application/step", "-curved.step"),
+                     "colour_3mf": ("model/3mf", "-colours.3mf"),
+                     "colour_original_3mf": ("model/3mf", "-original-colours.3mf"),
                      "credits": ("text/plain; charset=utf-8", ".credits.txt")}
+            if ext == "print_svg":                       # one drawing per printed side
+                base, stem = os.path.splitext(path)[0], os.path.splitext(name)[0]
+                files = sorted(glob.glob(base + "-print-*.svg"))
+                if not files:
+                    return self._json({"error": "no drawing of a print for this conversion"}, 404)
+                return self._send_zip([(p, stem + p[len(base):]) for p in files], stem + "-print.svg",
+                                      base + ".credits.txt", stem + ".credits.txt")
             if ext not in types:
                 return self._json({"error": "unknown format"}, 400)
             ctype, suffix = types[ext]
@@ -876,6 +998,17 @@ class Handler(BaseHTTPRequestHandler):
                     write_usd(blender_cage(hires_flatten(LIB, _parts[rid], _fits.get(rid))), path, os.path.splitext(name)[0])
                 except Exception as e:
                     return self._json({"error": f"USD failed: {e}"}, 500)
+            if ext == "original_stl" and not os.path.isfile(path) and _parts.get(rid):
+                try:
+                    write_original_stl(_parts[rid], path, os.path.splitext(name)[0], _fits.get(rid))
+                except Exception as e:
+                    return self._json({"error": f"STL failed: {e}"}, 500)
+            if ext in ("colour_3mf", "colour_original_3mf") and not os.path.isfile(path) and _parts.get(rid):
+                try:
+                    write_colour_3mf(_parts[rid], path, os.path.splitext(name)[0], _fits.get(rid),
+                                     smooth=ext == "colour_3mf")
+                except Exception as e:
+                    return self._json({"error": f"colour 3MF failed: {e}"}, 500)
             if not os.path.isfile(path):
                 return self._json({"error": "not made for this conversion, or expired: convert again"}, 404)
             if ext != "credits":
@@ -898,14 +1031,16 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def _send_zip(self, path, arcname, credits_path, credits_name=None):
-        """Send `path` as arcname inside a zip, with the credits file next to it."""
+        """Send `path` as arcname inside a zip, with the credits file next to it.
+        path can also be a list of (path, name in the zip); arcname then names the zip."""
         if not credits_path or not os.path.isfile(credits_path):
             return self._json({"error": "credits file missing for this conversion: convert again"}, 404)
         buf = io.BytesIO()
         # 3MF is already a zip: storing it again is as small and much quicker
         method = zipfile.ZIP_STORED if arcname.endswith(".3mf") else zipfile.ZIP_DEFLATED
         with zipfile.ZipFile(buf, "w", method) as z:
-            z.write(path, arcname)
+            for p, n in path if isinstance(path, list) else [(path, arcname)]:
+                z.write(p, n)
             z.write(credits_path, credits_name or os.path.basename(credits_path))
         data = buf.getvalue()
         stem, ext = os.path.splitext(arcname)
@@ -979,6 +1114,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "bad request"}, 400)
         mirror = body.get("mirror", True) is not False
         step = body.get("step") is True
+        colour = body.get("colour") is True
         try:
             fit = _fit_from(body)
         except RuntimeError as e:
@@ -992,7 +1128,7 @@ class Handler(BaseHTTPRequestHandler):
                 path = os.path.join(d, name)
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(body["content"])
-                result = run_conversion(path, name, mirror, step, fit)
+                result = run_conversion(path, name, mirror, step, fit, colour)
             else:                                          # library part
                 part = (body.get("part") or "").strip()
                 if not part or not SAFE_NAME.match(part):
@@ -1001,7 +1137,7 @@ class Handler(BaseHTTPRequestHandler):
                     part += ".dat"
                 if LIB.find(part) is None:
                     return self._json({"error": f"{part} not found in the LDraw library"}, 404)
-                result = run_conversion(part, part, mirror, step, fit)
+                result = run_conversion(part, part, mirror, step, fit, colour)
         except Exception as e:  # report conversion problems to the page
             return self._json({"error": f"Conversion failed: {e}"}, 500)
         self._json(result)

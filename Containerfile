@@ -13,7 +13,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 RUN python3 -m venv /opt/venv \
- && /opt/venv/bin/pip install --no-cache-dir numpy scipy networkx "cadquery-ocp==7.9.3.1.1"
+ && /opt/venv/bin/pip install --no-cache-dir numpy scipy networkx "shapely>=2.1" "cadquery-ocp==7.9.3.1.1"
 ENV PATH=/opt/venv/bin:$PATH
 
 # Bake the official LDraw parts library into the image. If the download fails the

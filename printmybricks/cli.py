@@ -153,7 +153,7 @@ def write_part_credits(lib, part, path, outputs=()):
 
 
 def convert(part, out, lib, verbose=True, stl=False, obj=False, smooth=0, usd=False, curved=False,
-            mirror=True, clearance=None):
+            mirror=True, clearance=None, svg=False):
     shape, info = build_shape(part, lib, clearance)
     if info["missing"]:
         print(f"  warning: missing files: {', '.join(info['missing'])}", file=sys.stderr)
@@ -176,8 +176,16 @@ def convert(part, out, lib, verbose=True, stl=False, obj=False, smooth=0, usd=Fa
             from .curved import write_curved_step
             info["curved"] = write_curved_step(flat, os.path.splitext(out)[0] + "-curved.step", name,
                                                mirror=mirror)
+    if svg:
+        from .assembly import load_colours
+        from .meshexport import hires_flatten
+        from .printsvg import write_print_svgs
+        r = write_print_svgs(hires_flatten(lib, part), load_colours(lib), os.path.splitext(out)[0],
+                             os.path.splitext(os.path.basename(part))[0], info.get("scale", 1.0))
+        info["print_svg"] = {"views": r["views"], "notes": r["notes"]}
+        svg = bool(r["files"])
     made = ["STEP"] + [n for n, on in (("STL", stl), ("OBJ", obj), ("USD", usd),
-                                        ("smooth STL and OBJ", smooth), ("curved STEP", curved)) if on]
+                                        ("smooth STL and OBJ", smooth), ("curved STEP", curved), ("SVG of the print", svg)) if on]
     write_part_credits(lib, part, os.path.splitext(out)[0] + ".credits.txt", made)
     if verbose:
         print(json.dumps(info))
@@ -203,6 +211,9 @@ def main(argv=None):
     ap.add_argument("--curved", action="store_true",
                     help="also write <part>-curved.step: the smooth part as a CAD solid of planes and "
                          "NURBS surfaces (experimental, for sculpted parts)")
+    ap.add_argument("--svg", action="store_true",
+                    help="also write the part's print (torso, tile, dish) as <part>-print-<side>.svg: a flat "
+                         "drawing in mm with a layer per colour")
     ap.add_argument("--no-mirror", dest="mirror", action="store_false",
                     help="don't make symmetric parts exactly symmetric in the smooth STL/OBJ and the "
                          "curved STEP (by default one half is made and mirrored)")
@@ -223,7 +234,7 @@ def main(argv=None):
         out = os.path.join(a.out, os.path.splitext(os.path.basename(p))[0] + ".step")
         try:
             convert(p, out, lib, stl=a.stl, obj=a.obj, smooth=a.smooth, usd=a.usd, curved=a.curved,
-                    mirror=a.mirror, clearance=fit)
+                    mirror=a.mirror, clearance=fit, svg=a.svg)
         except Exception as e:
             ok = False
             print(f"{p}: FAILED {e}", file=sys.stderr)
